@@ -285,7 +285,63 @@ put_pgdir(struct mm_struct *mm)
 
 
 //lab5 function4 YOUR CODE
+int do_exit(int error_code) {
+    if (current == idleproc) panic("idleproc exit.\n");
+    if (current == initproc) panic("initproc exit.\n");
+    
+    struct mm_struct *mm = current->mm;
+    if (mm != NULL) {
+        lcr3(boot_cr3);
+        mm = current->mm;
+        current->mm = NULL;
+        exit_mmap(mm);
+        put_pgdir(mm);
+        mm_destroy(mm);
+    }
+    
+    bool intr_flag;
+    local_intr_save(intr_flag);
+    {
+        list_entry_t *le = &(current->list_link), *next;
+        while ((next = list_next(le)) != &(current->list_link)) {
+            le = next;
+            struct proc_struct *proc = le2proc(le, list_link);
+            proc->parent = initproc;
+            if (proc->state == PROC_ZOMBIE) {
+                if (initproc->wait_state == WT_CHILD) wakeup_proc(initproc);
+            }
+        }
+        
+        current->state = PROC_ZOMBIE;
+        current->exit_code = error_code;
+        
+        if (current->parent->wait_state == WT_CHILD) {
+            wakeup_proc(current->parent);
+        }
+    }
+    local_intr_restore(intr_flag);
+    
+    schedule();
+    panic("do_exit will not return!!\n");
+}
 
+int do_yield(void) {
+    current->need_resched = 1;
+    schedule();
+    return 0;
+}
+
+int do_kill(int pid) {
+    struct proc_struct *proc = find_proc(pid);
+    if (proc == NULL || proc->state == PROC_ZOMBIE) {
+        return -E_INVAL;
+    }
+    proc->flags |= PF_EXITING;
+    if (proc->state == PROC_SLEEPING) {
+        wakeup_proc(proc);
+    }
+    return 0;
+}
 
 #define __KERNEL_EXECVE(name, binary, size) ({           \
     cprintf("kernel_execve: pid = %d, name = \"%s\".\n", \
