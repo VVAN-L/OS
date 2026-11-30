@@ -204,6 +204,70 @@ out:
 
 //lab5 function3 YOUR CODE 
 
+//实现challenge部分的 dup_mmap 函数（用于复制 VMA 结构），do_pgfault 函数（处理缺页异常）
+// 1. 复制 VMA 链表
+int dup_mmap(struct mm_struct *to, struct mm_struct *from) {
+    assert(to != NULL && from != NULL);
+    list_entry_t *list = &(from->mmap_list), *le = list;
+    while ((le = list_prev(le)) != list) {
+        struct vma_struct *vma, *nvma;
+        vma = le2vma(le, list_link);
+        nvma = vma_create(vma->vm_start, vma->vm_end, vma->vm_flags);
+        if (nvma == NULL) {
+            return -E_NO_MEM;
+        }
+        insert_vma_struct(to, nvma);
+        
+        bool share = 0;
+        if (copy_range(to->pgdir, from->pgdir, vma->vm_start, vma->vm_end, share) != 0) {
+            return -E_NO_MEM;
+        }
+    }
+    return 0;
+}
+
+// 2. 缺页异常处理（包含 COW 核心逻辑）
+int do_pgfault(struct mm_struct *mm, uint32_t error_code, uintptr_t addr) {
+    int ret = -E_INVAL;
+    struct vma_struct *vma = find_vma(mm, addr);
+    if (vma == NULL || vma->vm_start > addr) {
+        return ret;
+    }
+    
+    uint32_t perm = PTE_U;
+    if (vma->vm_flags & VM_WRITE) perm |= PTE_W;
+    ret = -E_NO_MEM;
+    pte_t *ptep = get_pte(mm->pgdir, addr, 1);
+    if (ptep == NULL) return ret;
+
+    if (*ptep == 0) {
+        // 如果页表项为空，正常分配物理页
+        if (pgdir_alloc_page(mm->pgdir, addr, perm) == NULL) {
+            return ret;
+        }
+    } else {
+        // 👇👇👇 COW 核心逻辑：处理写保护缺页 👇👇👇
+        if ((*ptep & PTE_COW) && (error_code & CAUSE_FAULT_STORE)) {
+            struct Page *page = pte2page(*ptep);
+            // 如果物理页的引用计数 > 1，说明被别人共享着，必须复制
+            if (page_ref(page) > 1) {
+                struct Page *new_page = alloc_page();
+                if (new_page == NULL) return ret;
+                // 拷贝数据
+                memcpy(page2kva(new_page), page2kva(page), PGSIZE);
+                // 建立新映射，清除 COW，恢复写权限
+                page_insert(mm->pgdir, new_page, addr, (perm & ~PTE_COW) | PTE_W);
+                page_ref_dec(page); // 旧页计数 -1
+            } else {
+                // 只有自己在用，无需拷贝，直接恢复写权限
+                page_insert(mm->pgdir, page, addr, (perm & ~PTE_COW) | PTE_W);
+            }
+        } else {
+            return -E_PGFAULT; // 其他非法缺页
+        }
+    }
+    return 0;
+}
 
 
 void exit_mmap(struct mm_struct *mm)
