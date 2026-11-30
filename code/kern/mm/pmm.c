@@ -320,6 +320,45 @@ void exit_range(pde_t *pgdir, uintptr_t start, uintptr_t end)
 
 //lab5 function3 YOUR CODE 
 
+//（challenge实现copy_range 函数，并加入COW）
+int copy_range(pde_t *to, pde_t *from, uintptr_t start, uintptr_t end, bool share) {
+    assert(start % PGSIZE == 0 && end % PGSIZE == 0);
+    assert(USER_ACCESS(start, end));
+    
+    do {
+        pte_t *ptep = get_pte(from, start, 0), *nptep;
+        if (ptep == NULL) {
+            start = ROUNDDOWN(start + PTSIZE, PTSIZE);
+            continue;
+        }
+        
+        if (*ptep & PTE_V) {
+            if ((nptep = get_pte(to, start, 1)) == NULL) {
+                return -E_NO_MEM;
+            }
+            uint32_t perm = (*ptep & PTE_USER);
+            struct Page *page = pte2page(*ptep);
+            
+            // 👇👇👇 COW 核心逻辑：共享页面并设置为只读 👇👇👇
+            if (*ptep & PTE_W) {
+                // 清除父进程的写权限，设置 COW 标记
+                *ptep = (*ptep & ~PTE_W) | PTE_COW;
+                tlb_invalidate(from, start);
+                // 给子进程的权限也是去写 + COW
+                perm = (perm & ~PTE_W) | PTE_COW;
+            }
+            
+            // 让子进程指向同一个物理页
+            if (page_insert(to, page, start, perm) != 0) {
+                return -E_NO_MEM;
+            }
+            page_ref_inc(page); // 增加引用计数
+            
+        }
+        start += PGSIZE;
+    } while (start != 0 && start < end);
+    return 0;
+}
 
 //lab4 请补充你在lab4中的代码
 
