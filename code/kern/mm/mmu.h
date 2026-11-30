@@ -68,6 +68,8 @@
 #define PDX0SHIFT 21 // offset of PDX in a linear address
 #define PDX1SHIFT 30
 #define PTE_PPN_SHIFT 10 // offset of PPN in a physical address
+//lab5新增 COW 标志位（借用保留位）
+#define PTE_COW  0x100 // Copy-on-Write
 
 // page table entry (PTE) fields
 #define PTE_V 0x001    // Valid
