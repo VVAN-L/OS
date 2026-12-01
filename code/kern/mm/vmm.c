@@ -209,15 +209,19 @@ out:
 int dup_mmap(struct mm_struct *to, struct mm_struct *from) {
     assert(to != NULL && from != NULL);
     list_entry_t *list = &(from->mmap_list), *le = list;
-    while ((le = list_prev(le)) != list) {
+    // 按地址从小到大的顺序遍历父进程的 vma，逐个复制区间并复制页映射
+    while ((le = list_next(le)) != list) {
         struct vma_struct *vma, *nvma;
         vma = le2vma(le, list_link);
         nvma = vma_create(vma->vm_start, vma->vm_end, vma->vm_flags);
         if (nvma == NULL) {
             return -E_NO_MEM;
         }
+        // insert_vma_struct 会按 vm_start 排序插入，保证新 mm 的区间有序且不重叠
         insert_vma_struct(to, nvma);
         
+        // 按页粒度复制该 vma 覆盖的映射；share=0 表示普通 fork 的复制语义
+        // (challenge 中由 copy_range 内部改写成 COW 共享)
         bool share = 0;
         if (copy_range(to->pgdir, from->pgdir, vma->vm_start, vma->vm_end, share) != 0) {
             return -E_NO_MEM;
@@ -234,8 +238,11 @@ int do_pgfault(struct mm_struct *mm, uint32_t error_code, uintptr_t addr) {
         return ret;
     }
     
+    // riscv 上叶子页表项必须带 R 或 X，否则会被当作"指向下一级页表的指针"
     uint32_t perm = PTE_U;
+    if (vma->vm_flags & VM_READ)  perm |= PTE_R;
     if (vma->vm_flags & VM_WRITE) perm |= PTE_W;
+    if (vma->vm_flags & VM_EXEC)  perm |= PTE_X;
     ret = -E_NO_MEM;
     pte_t *ptep = get_pte(mm->pgdir, addr, 1);
     if (ptep == NULL) return ret;
@@ -247,7 +254,7 @@ int do_pgfault(struct mm_struct *mm, uint32_t error_code, uintptr_t addr) {
         }
     } else {
         // 👇👇👇 COW 核心逻辑：处理写保护缺页 👇👇👇
-        if ((*ptep & PTE_COW) && (error_code & CAUSE_FAULT_STORE)) {
+        if ((*ptep & PTE_COW) && (error_code & CAUSE_STORE_PAGE_FAULT)) {
             struct Page *page = pte2page(*ptep);
             // 如果物理页的引用计数 > 1，说明被别人共享着，必须复制
             if (page_ref(page) > 1) {
@@ -255,15 +262,16 @@ int do_pgfault(struct mm_struct *mm, uint32_t error_code, uintptr_t addr) {
                 if (new_page == NULL) return ret;
                 // 拷贝数据
                 memcpy(page2kva(new_page), page2kva(page), PGSIZE);
-                // 建立新映射，清除 COW，恢复写权限
+                // 建立新映射：page_insert 会把旧 pte 摘掉(旧页引用计数 -1)，
+                // 因此这里不能再手工 page_ref_dec(page)，否则会把仍被子进程
+                // 映射着的旧页提前释放。
                 page_insert(mm->pgdir, new_page, addr, (perm & ~PTE_COW) | PTE_W);
-                page_ref_dec(page); // 旧页计数 -1
             } else {
                 // 只有自己在用，无需拷贝，直接恢复写权限
                 page_insert(mm->pgdir, page, addr, (perm & ~PTE_COW) | PTE_W);
             }
         } else {
-            return -E_PGFAULT; // 其他非法缺页
+            return -E_FAULT; // 其他非法缺页
         }
     }
     return 0;
