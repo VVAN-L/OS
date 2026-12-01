@@ -328,6 +328,7 @@ int copy_range(pde_t *to, pde_t *from, uintptr_t start, uintptr_t end, bool shar
     do {
         pte_t *ptep = get_pte(from, start, 0), *nptep;
         if (ptep == NULL) {
+            // 父进程这一段没有页表，直接跳过整张页表覆盖的区间
             start = ROUNDDOWN(start + PTSIZE, PTSIZE);
             continue;
         }
@@ -336,7 +337,10 @@ int copy_range(pde_t *to, pde_t *from, uintptr_t start, uintptr_t end, bool shar
             if ((nptep = get_pte(to, start, 1)) == NULL) {
                 return -E_NO_MEM;
             }
-            uint32_t perm = (*ptep & PTE_USER);
+            // 权限位必须完整继承：PTE_USER 里不包含软件 COW 位，需要单独带上，
+            // 否则“父进程已经处于 COW 状态”的页复制给子进程后会丢掉 COW 标记，
+            // 子进程写该页时无法被 do_pgfault 正确识别。
+            uint32_t perm = (*ptep & PTE_USER) | (*ptep & PTE_COW);
             struct Page *page = pte2page(*ptep);
             
             // 👇👇👇 COW 核心逻辑：共享页面并设置为只读 👇👇👇
@@ -348,12 +352,10 @@ int copy_range(pde_t *to, pde_t *from, uintptr_t start, uintptr_t end, bool shar
                 perm = (perm & ~PTE_W) | PTE_COW;
             }
             
-            // 让子进程指向同一个物理页
+            // 让子进程指向同一个物理页（page_insert 内部会完成引用计数 +1）
             if (page_insert(to, page, start, perm) != 0) {
                 return -E_NO_MEM;
             }
-            page_ref_inc(page); // 增加引用计数
-            
         }
         start += PGSIZE;
     } while (start != 0 && start < end);
