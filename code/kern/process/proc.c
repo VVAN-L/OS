@@ -661,6 +661,10 @@ load_icode(unsigned char *binary, size_t size)
     }
 
     // 5. 把新地址空间交给当前进程，并切换到新页表
+    //    mm_create 里计数是 0，current->mm 就是该 mm 的第一个使用者，
+    //    必须补一次引用计数，否则 do_exit 里 mm_count_dec 会减到 -1，
+    //    exit_mmap/mm_destroy 的 assert(mm_count(mm) == 0) 立刻失败。
+    mm_count_inc(mm);
     current->mm = mm;
     current->pgdir = PADDR(mm->pgdir);
     lsatp(current->pgdir);
@@ -819,46 +823,65 @@ found:
 int do_exit(int error_code) {
     if (current == idleproc) panic("idleproc exit.\n");
     if (current == initproc) panic("initproc exit.\n");
-    
+
+    // 1. 释放用户地址空间
+    //    先切回内核页表，避免"用自己的页表去释放自己的页表"；
+    //    再对 mm 做引用计数减一，只有最后一个使用者才真正回收。
     struct mm_struct *mm = current->mm;
     if (mm != NULL) {
         lsatp(boot_pgdir_pa);
-        mm = current->mm;
         current->mm = NULL;
-        exit_mmap(mm);
-        put_pgdir(mm);
-        mm_destroy(mm);
+        if (mm_count_dec(mm) == 0) {
+            exit_mmap(mm);
+            put_pgdir(mm);
+            mm_destroy(mm);
+        }
     }
-    
+
+    // 2. 自己变成僵尸态，等待父进程的 do_wait 回收
+    current->state = PROC_ZOMBIE;
+    current->exit_code = error_code;
+
     bool intr_flag;
     local_intr_save(intr_flag);
     {
-        list_entry_t *le = &(current->list_link), *next;
-        while ((next = list_next(le)) != &(current->list_link)) {
-            le = next;
-            struct proc_struct *proc = le2proc(le, list_link);
-            proc->parent = initproc;
+        // 唤醒父进程来回收自己
+        struct proc_struct *parent = current->parent;
+        if (parent != NULL && parent->wait_state == WT_CHILD) {
+            wakeup_proc(parent);
+        }
+
+        // 3. 只把自己"亲生的孩子"过继给 initproc
+        //    逐个从 current->cptr 链上摘下，挂到 initproc->cptr 链首，
+        //    并同步维护 parent / cptr / optr / yptr 四条关系链。
+        while (current->cptr != NULL) {
+            struct proc_struct *proc = current->cptr;
+            current->cptr = proc->optr;   // 先从自己的子进程链表里摘除
+
+            proc->parent = initproc;      // 改挂到 initproc 名下
+            proc->yptr = NULL;            // 成为 initproc 的"最小的"孩子，没有弟弟
+            if ((proc->optr = initproc->cptr) != NULL) {
+                proc->optr->yptr = proc;  // 原来的头孩子认它作哥哥
+            }
+            initproc->cptr = proc;
+
+            // 已经是僵尸的孩子，需要提醒 initproc 去回收
             if (proc->state == PROC_ZOMBIE) {
                 if (initproc->wait_state == WT_CHILD) wakeup_proc(initproc);
             }
         }
-        
-        current->state = PROC_ZOMBIE;
-        current->exit_code = error_code;
-        
-        if (current->parent->wait_state == WT_CHILD) {
-            wakeup_proc(current->parent);
-        }
     }
     local_intr_restore(intr_flag);
-    
+
+    // 4. 不再返回，交给调度器
     schedule();
     panic("do_exit will not return!!\n");
 }
 
 int do_yield(void) {
+    // 只置位调度标志，真正的切换交给 trap 返回路径(trap() 里检查 need_resched 后 schedule)，
+    // 这样 do_yield() 返回时标志仍为 1，符合"让出 CPU 后还要重新调度"的语义。
     current->need_resched = 1;
-    schedule();
     return 0;
 }
 
