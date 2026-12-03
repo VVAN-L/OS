@@ -110,7 +110,7 @@ static int sys_pgdir(uint64_t arg[])
 
 **操作要求**：你必须在项目中修改实际文件，而不是仅展示代码。完成函数的实现或修改，包括但不限于：函数主体、辅助函数、内部使用的静态变量等。但不可以改变其他已经实现的函数。
 
-**输出要求**：直接进行文件操作。保留文件中的现有代码不做修改。实现或修改的代码应插入或更新到相应的位置。
+**输出要求**：直接进行文件操作。保留文件中的现有代码不做修改。实现或修改的代码应插入或更新到相应的位置，并符合 make grade 测试的输出要求。
 
 [RELY]
 
@@ -155,17 +155,31 @@ syscall 的分发表必须保证边界正确，未实现或非法的编号不能
 
 #### 实现迭代过程
 
-本模块的实现经历了 1 次迭代，过程如下：
+本模块的实现经历了 2 次迭代，过程如下：
 
 ---
 
 ##### 第一次迭代
 
-经过 1 次迭代，该模块最终：
+**遇到的问题：**
+
+- 问题1：输出与 make grade 测试输出要求不符。
+
+**问题解决策略：**
+
+- 针对问题1：明确要求符合 make grade 的输出格式。
+
+##### 第二次迭代
+
+经过 2 次迭代，该模块最终：
 
 - ✅ 编译通过
 - ✅ 所有相关测试通过
 - ✅ 功能符合预期
+
+**关键改进点总结：**
+
+1. 控制了输出格式。
 
 ---
 
@@ -205,14 +219,14 @@ static int init_main(void *arg)                                                 
 
 修改文件 kern/process/proc.c，实现或修改以下函数：
 
-- static struct proc_struct *alloc_proc(void)
-- int kernel_thread(int (*fn)(void *), void *arg, uint32_t clone_flags)
-- int do_wait(int pid, int *code_store)
-- static int user_main(void *arg)
+- static struct proc_struct \*alloc_proc(void)
+- int kernel_thread(int (_fn)(void _), void \*arg, uint32_t clone_flags)
+- int do_wait(int pid, int \*code_store)
+- static int user_main(void \*arg)
 - static int kernel_execve(const char *name, unsigned char *binary, size_t size)
 - int do_execve(const char *name, size_t len, unsigned char *binary, size_t size)
-- static int load_icode(unsigned char *binary, size_t size)
-- static int init_main(void *arg)
+- static int load_icode(unsigned char \*binary, size_t size)
+- static int init_main(void \*arg)
 
 **操作要求**：必须在项目中修改实际文件，而不是只展示代码。完成函数的实现或修改，包括但不限于函数主体、辅助函数、内部使用的宏定义、静态变量等。不要修改已经实现好的其他函数（如 do_exit、do_yield、do_kill、set_links、get_pid）。
 
@@ -248,6 +262,7 @@ static int init_main(void *arg)                                                 
 **Case 2**（kernel_thread）：构造一个 trapframe：s0=fn、s1=arg、epc=kernel_thread_entry、status 置 SPP=1（返回后仍是内核态）与 SPIE=1（返回后开中断），然后以 `clone_flags | CLONE_VM` 和用户栈 0 调用 do_fork。
 
 **Case 3**（load_icode）：
+
 1. 要求 current->mm 为 NULL；mm_create + setup_pgdir 建立新地址空间；
 2. 校验 ELF magic、e_phoff/e_phnum 范围；
 3. 对每个 ELF_PT_LOAD 段：用 p_flags 换算 VM_READ/VM_WRITE/VM_EXEC，mm_map 登记 [p_va, p_va+p_memsz)，再按页 pgdir_alloc_page 并拷贝 p_filesz 内容，bss 部分与页内空洞必须清零；
@@ -257,13 +272,14 @@ static int init_main(void *arg)                                                 
 
 **Case 4**（do_execve）：先用 user_mem_check 校验 name 指针；截断到 PROC_NAME_LEN 并拷贝到内核局部数组；若 current->mm 非空，先 lcr3 回内核页表，再 mm_count_dec，计数为 0 时 exit_mmap + put_pgdir + mm_destroy，并把 current->mm 置 NULL；随后 load_icode；成功后 set_proc_name，失败则 do_exit(ret)。
 
-**Case 5**（kernel_execve）：调用 do_execve 后必须 `forkrets(current->tf)`，把执行流送进 __trapret，由它恢复现场并 sret；不能直接 return 回 user_main。
+**Case 5**（kernel_execve）：调用 do_execve 后必须 `forkrets(current->tf)`，把执行流送进 \_\_trapret，由它恢复现场并 sret；不能直接 return 回 user_main。
 
 **Case 6**（do_wait）：code_store 非空时用 user_mem_check 校验可写；pid!=0 时找指定子进程（且 parent 必须是 current），pid==0 时遍历 current->cptr 任意子进程；找到僵尸则回收（unhash_proc + remove_links，临界区内完成，再 put_kstack + kfree），有子进程但都未退出则置 PROC_SLEEPING / wait_state=WT_CHILD 后 schedule 并重试，若自身被 kill 则 do_exit(-E_KILLED)；没有任何子进程返回 -E_BAD_PROC；不允许 wait idleproc/initproc。
 
 **Case 7**（init_main）：记录 nr_free_pages 与 kallocated；kernel_thread 创建 user_main；循环 `while (do_wait(0, NULL) == 0) schedule();` 直到所有子进程被回收；打印统计与固定输出；最后常驻以保证内核状态稳定。
 
 **Requirements**:
+
 - trapframe 的 status 位必须正确：内核线程 SPP=1，用户进程 SPP=0，两者都要 SPIE=1；epc 必须是会被 sret 使用的入口地址。
 - 页表切换（lcr3/satp）只能使用页目录的物理地址；用户页的 PTE 必须同时带 PTE_U，并且 riscv 叶子 PTE 必须带 R 或 X。
 - 旧地址空间必须在装入新程序之前回收，回收前先切回内核页表，避免"用自己的页表去释放自己的页表"。
@@ -289,13 +305,11 @@ static int init_main(void *arg)                                                 
 - 原因：`load_icode` 中 trapframe 的 `status` 没有清掉 `SSTATUS_SPP`，`sret` 依旧回到 S 态；同时用户栈页由缺页路径惰性分配，页表项缺少 `PTE_R`，在 riscv 下 R=0 且 X=0 的叶子 PTE 会被当作"指向下一级页表的指针"。
 - 修改：`tf->status = (read_csr(sstatus) & ~SSTATUS_SPP) | SSTATUS_SPIE`；`load_icode` 按 p_flags 完整换算 `PTE_R/PTE_W/PTE_X`，并把 `VM_STACK` 的用户栈 vma 登记为 `VM_READ|VM_WRITE|VM_EXEC`。
 
-
 经过 2 次迭代，该模块最终：
 
 - ✅ 编译通过
 - ✅ 所有相关测试通过
 - ✅ 功能符合预期
-
 
 ---
 
@@ -357,6 +371,7 @@ int copy_range(pde_t *to, pde_t *from, uintptr_t start, uintptr_t end, bool shar
 **Post-Condition**: 子进程可被调度并独立运行/退出；父进程与子进程的地址空间互不干扰。
 
 **Case 1**（do_fork）：
+
 1. nr_process >= MAX_PROCESS 返回 -E_NO_FREE_PROC；
 2. alloc_proc 失败返回 -E_NO_MEM，成功后设置 proc->parent = current；
 3. setup_kstack 失败 → kfree(proc)；
@@ -366,6 +381,7 @@ int copy_range(pde_t *to, pde_t *from, uintptr_t start, uintptr_t end, bool shar
 7. wakeup_proc(proc)，返回 proc->pid。失败路径必须按"后申请的先释放"顺序回滚。
 
 **Case 2**（copy_mm）：
+
 - oldmm==NULL（内核线程）：proc->mm=NULL，proc->pgdir=内核页目录物理地址，返回 0；
 - clone_flags & CLONE_VM：共享 mm，只 mm_count_inc，proc->pgdir=PADDR(mm->pgdir)；
 - 否则：mm_create + setup_pgdir，在 lock_mm(oldmm) 保护下调用 dup_mmap；成功后 mm_count_inc(mm) 并设置 proc->mm / proc->pgdir；失败路径依次 exit_mmap + put_pgdir + mm_destroy。
@@ -373,6 +389,7 @@ int copy_range(pde_t *to, pde_t *from, uintptr_t start, uintptr_t end, bool shar
 **Case 3**（dup_mmap）：按地址递增顺序遍历 from 的 vma 链表，为每个区间 vma_create 同区间同权限的新 vma，insert_vma_struct 插入 to（保持有序、不重叠），再调用 copy_range(to->pgdir, from->pgdir, vm_start, vm_end, share) 复制该区间的页映射；任一失败返回 -E_NO_MEM，由 copy_mm 回收部分建立的 vma。
 
 **Case 4**（copy_range）：
+
 1. 遍历 [start, end) 的每一页，get_pte(from) 为空时按 PTSIZE 跳过整张页表；
 2. 只处理 `*ptep & PTE_V` 的页；get_pte(to, la, 1) 失败返回 -E_NO_MEM；
 3. 权限位从源 PTE 继承，且必须把软件位 PTE_COW 一并带上（PTE_USER 中不含 PTE_COW）；
@@ -380,6 +397,7 @@ int copy_range(pde_t *to, pde_t *from, uintptr_t start, uintptr_t end, bool shar
 5. 用 page_insert 建立目标映射即可，不得再手工 page_ref_inc（page_insert 内部已完成引用计数 +1），否则引用计数多计会导致页永不释放、并让 COW 判断失真。
 
 **Requirements**:
+
 - 子进程返回 0 必须落在 trapframe 的 a0 上，不能依赖函数返回值；
 - 内核栈、trapframe 的地址必须来自该进程自己的 kstack；
 - 所有对进程树/哈希表/pid 的修改要在临界区内完成；
@@ -451,9 +469,9 @@ int copy_range(pde_t *to, pde_t *from, uintptr_t start, uintptr_t end, bool shar
 含义与关系：两者是同一件事的两端。原理讲特权级切换必须保存和恢复完整上下文；实验用 sstatus.SPP、sstatus.SPIE、sepc、sp 把这件事落到 trapframe 上，并由 forkrets 走 sret 才算真正回到用户态。
 差异：原理是抽象描述，实验中这些字段叫什么、怎么排，原理不会告诉你；漏设 SPP 就会在错误的特权级下执行，直接崩。
 
-2、load_icode 解析 ELF、建立 vma、装入段、创建用户栈
+2、load*icode 解析 ELF、建立 vma、装入段、创建用户栈
 对应的 OS 原理：程序装入、进程映像、地址空间建立。
-含义与关系：原理说 exec 用新映像替换旧映像；实验把它拆成校验 magic、按 p_flags 换算 VM_ 与 PTE_ 权限、逐页 pgdir_alloc_page 装入、页内空洞和 bss 清零、从 USTACKTOP 往下建栈、最后设置 epc 与 sp。
+含义与关系：原理说 exec 用新映像替换旧映像；实验把它拆成校验 magic、按 p_flags 换算 VM* 与 PTE\_ 权限、逐页 pgdir_alloc_page 装入、页内空洞和 bss 清零、从 USTACKTOP 往下建栈、最后设置 epc 与 sp。
 差异：原理讲语义，实验讲工程细节；比如不把 bss 清零，用户程序会读到垃圾数据，这一点原理不会提。
 
 3、do_execve 先切回内核页表再回收旧 mm

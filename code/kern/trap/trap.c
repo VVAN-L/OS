@@ -96,6 +96,59 @@ void print_regs(struct pushregs *gpr)
 extern struct mm_struct *check_mm_struct;
 
 //lab3 请补充你在lab3中的代码
+void interrupt_handler(struct trapframe *tf) {
+
+    uintptr_t cause = (tf->cause << 1) >> 1;
+
+    switch (cause) {
+    case IRQ_U_SOFT:
+        cprintf("User software interrupt\n");
+        break;
+    case IRQ_S_SOFT:
+        cprintf("Supervisor software interrupt\n");
+        break;
+    case IRQ_H_SOFT:
+        cprintf("Hypervisor software interrupt\n");
+        break;
+    case IRQ_M_SOFT:
+        cprintf("Machine software interrupt\n");
+        break;
+    case IRQ_U_TIMER:
+        cprintf("User timer interrupt\n");
+        break;
+    case IRQ_S_TIMER:
+        clock_set_next_event();
+        ticks++;
+        if (ticks % TICK_NUM == 0) {
+            print_ticks();
+            if (current) current->need_resched = 1;
+        }
+        break;
+    case IRQ_H_TIMER:
+        cprintf("Hypervisor timer interrupt\n");
+        break;
+    case IRQ_M_TIMER:
+        cprintf("Machine timer interrupt\n");
+        break;
+    case IRQ_U_EXT:
+        cprintf("User external interrupt\n");
+        break;
+    case IRQ_S_EXT:
+        cprintf("Supervisor external interrupt\n");
+        break;
+    case IRQ_H_EXT:
+        cprintf("Hypervisor external interrupt\n");
+        break;
+    case IRQ_M_EXT:
+        cprintf("Machine external interrupt\n");
+        break;
+    default:
+        cprintf("Unknown interrupt: cause %lu\n", (unsigned long)cause);
+        print_trapframe(tf);
+        break;
+    }
+
+}
 
 //lab5 function1 YOUR CODE update exception_handler
 void exception_handler(struct trapframe *tf)
@@ -103,6 +156,27 @@ void exception_handler(struct trapframe *tf)
     if (tf->cause == CAUSE_USER_ECALL) {
         tf->epc += 4;
         syscall();
+        return;
+    }
+    if (!trap_in_kernel(tf) && (tf->cause == CAUSE_STORE_PAGE_FAULT ||
+        tf->cause == CAUSE_LOAD_PAGE_FAULT || tf->cause == CAUSE_FETCH_PAGE_FAULT)) {
+        struct mm_struct *mm = current->mm;
+        struct vma_struct *vma = mm ? find_vma(mm, tf->tval) : NULL;
+        uint32_t access = tf->cause == CAUSE_STORE_PAGE_FAULT ? VM_WRITE :
+                          tf->cause == CAUSE_LOAD_PAGE_FAULT ? VM_READ : VM_EXEC;
+        if (vma && vma->vm_start <= tf->tval && (vma->vm_flags & access) &&
+            do_pgfault(mm, tf->cause, tf->tval) == 0)
+            return;
+        do_exit(-E_KILLED);
+        return;
+    }
+    if (tf->cause == CAUSE_BREAKPOINT || tf->cause == CAUSE_ILLEGAL_INSTRUCTION) {
+        cprintf("%s at 0x%lx\n", tf->cause == CAUSE_BREAKPOINT ? "Breakpoint" : "Illegal instruction", tf->epc);
+        if (!trap_in_kernel(tf)) {
+            do_exit(-E_KILLED);
+            return;
+        }
+        tf->epc += (*(uint16_t *)tf->epc & 3) == 3 ? 4 : 2;
         return;
     }
     print_trapframe(tf);

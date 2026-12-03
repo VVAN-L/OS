@@ -65,7 +65,7 @@ void syscall(void)
     struct pushregs *regs = &current->tf->gpr;
     uintptr_t num = regs->a0;
     if (num >= NUM_SYSCALLS || syscalls[num] == NULL) {
-        regs->a0 = -E_UNIMP;
+        regs->a0 = -E_INVAL;
         return;
     }
     uint64_t args[] = {regs->a1, regs->a2, regs->a3, regs->a4, regs->a5};
