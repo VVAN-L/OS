@@ -188,3 +188,61 @@ syscall 的分发表必须保证边界正确，未实现或非法的编号不能
 - 所有对进程树/哈希表/pid 的修改要在临界区内完成；
 - 引用计数与页表映射必须成对：映射 +1、解除映射 -1，避免共享页被提前释放或永久泄漏。
 ```
+
+## 2412143-林家熠
+
+```markdown
+[PROMPT]
+修改文件 kern/process/proc.c，实现进程控制函数 do_exit, do_yield, do_kill。完成用户态进程的退出清理、主动让权及被终止逻辑。
+
+[RELY]
+1. 结构体：struct proc_struct, struct mm_struct。
+2. 全局变量：current, idleproc, initproc, boot_cr3。
+3. 已有函数：exit_mmap, put_pgdir, mm_destroy, mm_count_dec, wakeup_proc, schedule, find_proc, local_intr_save/restore。
+4. 宏与状态：PROC_ZOMBIE, WT_CHILD, PF_EXITING, PROC_SLEEPING。
+
+[GUARANTEE]
+必须实现或修改的接口：
+int do_exit(int error_code);
+int do_yield(void);
+int do_kill(int pid);
+严禁修改函数签名。
+
+[SPECIFICATION]
+1. do_exit：
+   - 严禁 idleproc 和 initproc 退出。
+   - 切换到内核页表，对 mm 进行引用计数减一，若归零则彻底回收（exit_mmap, put_pgdir, mm_destroy）。
+   - 遍历并只将当前进程的子进程（通过 current->cptr 获取）过继给 initproc，更新相关的 cptr/optr/yptr 链表关系。
+   - 设置当前进程状态为 PROC_ZOMBIE，记录 error_code，唤醒等待的父进程。
+   - 调用 schedule() 切换。
+2. do_yield：
+   - 设置 current->need_resched = 1，直接返回，不要在内部调用 schedule()。
+3. do_kill：
+   - 找到目标进程，若已退出则报错。设置 PF_EXITING 标志位；若目标睡眠则唤醒。
+```
+
+```markdown
+[PROMPT]
+实现写时复制（COW）机制。修改 kern/mm/mmu.h 添加 PTE_COW 宏，修改 kern/mm/pmm.c 中的 copy_range 实现共享映射，修改 kern/mm/vmm.c 中的 do_pgfault 处理写时复制的缺页异常。
+
+[RELY]
+1. 宏：PTE_W, PTE_V, PTE_USER, PTE_R, PTE_X。自定义 PTE_COW 0x100。
+2. 结构体：struct Page, struct mm_struct, struct vma_struct。
+3. 已有函数：alloc_page, page2kva, page_insert, page_ref, memcpy, get_pte。
+4. 异常码：CAUSE_FAULT_STORE。
+
+[GUARANTEE]
+必须实现或修改：
+- copy_range 函数：遍历父进程页表，若可写则清除父子页表的 PTE_W，增加 PTE_COW，并共享物理页。
+- do_pgfault 函数：在写缺页时，判断 PTE_COW，若 Page 引用计数 > 1 则分配新页并复制数据。
+
+[SPECIFICATION]
+1. copy_range：
+   - 复制权限时需带上 PTE_COW 标记。
+   - 若父 PTE 可写，修改父 PTE 为只读+COW，刷新 TLB；子 PTE 同样设为只读+COW。
+   - 使用 page_insert 挂载共享页，利用其内部逻辑增加引用计数。
+2. do_pgfault（写缺页路径）：
+   - 判断 `(*ptep & PTE_COW) && (error_code == CAUSE_FAULT_STORE)`。
+   - 若 `page_ref(page) > 1`：分配新页、拷贝数据，利用 page_insert 重建映射（恢复写权限，去除 COW）。此时 page_insert 会通过 page_remove 自动减掉旧页的引用计数。
+   - 若 `page_ref(page) == 1`：无需拷贝，直接通过 page_insert 恢复写权限。
+```
