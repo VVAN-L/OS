@@ -253,8 +253,8 @@ int do_pgfault(struct mm_struct *mm, uint32_t error_code, uintptr_t addr) {
             return ret;
         }
     } else {
-        // 👇👇👇 COW 核心逻辑：处理写保护缺页 👇👇👇
-        if ((*ptep & PTE_COW) && (error_code & CAUSE_STORE_PAGE_FAULT)) {
+        //COW 核心逻辑：处理写保护缺页。修改：将 (error_code & CAUSE_STORE_PAGE_FAULT) 改为 (error_code == CAUSE_FAULT_STORE)
+        if ((*ptep & PTE_COW) && (error_code == CAUSE_FAULT_STORE)) {
             struct Page *page = pte2page(*ptep);
             // 如果物理页的引用计数 > 1，说明被别人共享着，必须复制
             if (page_ref(page) > 1) {
