@@ -634,21 +634,13 @@ load_icode(unsigned char *binary, size_t size)
             uintptr_t s = (la > va_start) ? la : va_start;
             uintptr_t e = (la + PGSIZE < file_end) ? (la + PGSIZE) : file_end;
 
-            // 文件内容之前的页内空洞清 0
-            if (s > la)
-            {
-                memset(kva, 0, s - la);
-            }
+            // 先清零当前页，再拷入本页与文件段重叠的部分。
+            memset(kva, 0, PGSIZE);
             if (s < e)
             {
                 size_t n = e - s;
                 memcpy((char *)kva + (s - la),
                        (const char *)binary + ph->p_offset + (s - va_start), n);
-            }
-            // 文件内容之后的部分(含 bss)清 0
-            if (e < la + PGSIZE)
-            {
-                memset((char *)kva + (e - la), 0, la + PGSIZE - e);
             }
         }
     }

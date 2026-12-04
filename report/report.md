@@ -220,7 +220,7 @@ static int init_main(void *arg)                                                 
 修改文件 kern/process/proc.c，实现或修改以下函数：
 
 - static struct proc_struct \*alloc_proc(void)
-- int kernel_thread(int (_fn)(void _), void \*arg, uint32_t clone_flags)
+- int kernel*thread(int (\_fn)(void *), void \*arg, uint32_t clone_flags)
 - int do_wait(int pid, int \*code_store)
 - static int user_main(void \*arg)
 - static int kernel_execve(const char *name, unsigned char *binary, size_t size)
@@ -465,6 +465,7 @@ do_kill：查找目标进程，设置其退出标志位，若目标处于睡眠�
 修改文件 kern/process/proc.c，实现进程控制函数 do_exit, do_yield, do_kill。完成用户态进程的退出清理、主动让权及被终止逻辑。
 
 [RELY]
+
 1. 结构体：struct proc_struct, struct mm_struct。
 2. 全局变量：current, idleproc, initproc, boot_cr3。
 3. 已有函数：exit_mmap, put_pgdir, mm_destroy, mm_count_dec, wakeup_proc, schedule, find_proc, local_intr_save/restore。
@@ -478,6 +479,7 @@ int do_kill(int pid);
 严禁修改函数签名。
 
 [SPECIFICATION]
+
 1. do_exit：
    - 严禁 idleproc 和 initproc 退出。
    - 切换到内核页表，对 mm 进行引用计数减一，若归零则彻底回收（exit_mmap, put_pgdir, mm_destroy）。
@@ -490,7 +492,6 @@ int do_kill(int pid);
    - 找到目标进程，若已退出则报错。设置 PF_EXITING 标志位；若目标睡眠则唤醒。
 ```
 
-
 #### 实现迭代过程
 
 本模块的实现经历了 2 次迭代，过程如下：
@@ -500,20 +501,24 @@ int do_kill(int pid);
 ##### 第一次迭代
 
 **遇到的问题：**
+
 - 问题1：评测脚本 0 分，日志显示 do_yield() 返回时 need_resched 被清零导致断言失败。原因是代码中在设置标志位后提前调用了 schedule()
 - 问题2：日志显示 do_exit() 错误地接管了系统所有进程。原因是代码中遍历了全局进程链表，导致把系统里所有进程都过继给了 initproc，破坏了进程树
 
 **问题解决策略：**
+
 - 针对问题1：在 do_yield 中删除 schedule() 调用，只保留标志位置位，将真正的调度交还给 Trap 返回路径
 - 针对问题2：在 do_exit 中改为使用 while (current->cptr != NULL) 仅遍历并过继当前进程的亲生子进程，并严格维护 optr/yptr 指针
-如果没有问题：
+  如果没有问题：
 
 ##### 第二次迭代（如有）
 
 **遇到的问题：**
+
 - 问题1：在针对上述问题的修改过程中，发现 load_icode() 在把新地址空间赋值给 current->mm 时，漏掉了引用计数的增加，这会导致进程退出回收时 exit_mmap 断言失败（虽非本模块直接代码，但会影响整体进程退出链路的稳定性）
 
 **问题解决策略：**
+
 - 针对问题1：在 Prompt 的 [SPECIFICATION] 中补充了对 mm_count_inc(mm) 的强制要求，确保进程退出时 mm_count_dec 能正确减到 0
 
 ---
@@ -521,16 +526,17 @@ int do_kill(int pid);
 **最终结果：**
 
 经过 2 次迭代，该模块最终：
+
 - ✅ 编译通过
 - ✅ 所有相关测试通过
 - ✅ 功能符合预期
 
 **关键改进点总结（如有）：**
+
 1. [改进点1：在 [SPECIFICATION] 中明确了 do_yield 不应调用 schedule()，符合“返回时标志仍为 1”的语义。]
 2. [改进点2：在 [SPECIFICATION] 中补充了通过 current->cptr 遍历子进程的约束，避免了破坏系统进程树。]
 
 ---
-
 
 ### Challenge
 
@@ -563,12 +569,12 @@ do_pgfault 时：识别到写缺页（CAUSE_FAULT_STORE）且带有 PTE_COW 标�
 
 以下是经过迭代优化后，最终成功实现该功能的提示词：
 
-````markdown
-
+```markdown
 [PROMPT]
 实现写时复制（COW）机制。修改 kern/mm/mmu.h 添加 PTE_COW 宏，修改 kern/mm/pmm.c 中的 copy_range 实现共享映射，修改 kern/mm/vmm.c 中的 do_pgfault 处理写时复制的缺页异常。
 
 [RELY]
+
 1. 宏：PTE_W, PTE_V, PTE_USER, PTE_R, PTE_X。自定义 PTE_COW 0x100。
 2. 结构体：struct Page, struct mm_struct, struct vma_struct。
 3. 已有函数：alloc_page, page2kva, page_insert, page_ref, memcpy, get_pte。
@@ -576,10 +582,12 @@ do_pgfault 时：识别到写缺页（CAUSE_FAULT_STORE）且带有 PTE_COW 标�
 
 [GUARANTEE]
 必须实现或修改：
+
 - copy_range 函数：遍历父进程页表，若可写则清除父子页表的 PTE_W，增加 PTE_COW，并共享物理页。
 - do_pgfault 函数：在写缺页时，判断 PTE_COW，若 Page 引用计数 > 1 则分配新页并复制数据。
 
 [SPECIFICATION]
+
 1. copy_range：
    - 复制权限时需带上 PTE_COW 标记。
    - 若父 PTE 可写，修改父 PTE 为只读+COW，刷新 TLB；子 PTE 同样设为只读+COW。
@@ -588,8 +596,7 @@ do_pgfault 时：识别到写缺页（CAUSE_FAULT_STORE）且带有 PTE_COW 标�
    - 判断 `(*ptep & PTE_COW) && (error_code == CAUSE_FAULT_STORE)`。
    - 若 `page_ref(page) > 1`：分配新页、拷贝数据，利用 page_insert 重建映射（恢复写权限，去除 COW）。此时 page_insert 会通过 page_remove 自动减掉旧页的引用计数。
    - 若 `page_ref(page) == 1`：无需拷贝，直接通过 page_insert 恢复写权限。
-
-````
+```
 
 #### 实现迭代过程
 
@@ -600,20 +607,24 @@ do_pgfault 时：识别到写缺页（CAUSE_FAULT_STORE）且带有 PTE_COW 标�
 ##### 第一次迭代
 
 **遇到的问题：**
+
 - 问题1：父进程已经是 COW 状态的页，在复制给子进程时，权限位计算不完整，导致子进程丢失 COW 标记。
 - 问题2：vmm.c 中判断缺页类型时，误用了非标准的宏 CAUSE_STORE_PAGE_FAULT，导致编译报错，无法判断写缺页
 
 **问题解决策略：**
-- 针对问题1：在 copy_range 计算权限时补充 | (*ptep & PTE_COW)，确保软件保留位被继承。
+
+- 针对问题1：在 copy_range 计算权限时补充 | (\*ptep & PTE_COW)，确保软件保留位被继承。
 - 针对问题2：将异常码断言改为 RISC-V 标准宏 CAUSE_FAULT_STORE。
 
 ##### 第二次迭代（如有）
 
 **遇到的问题：**
+
 - 问题1：在 do_pgfault 中，当物理页引用计数大于 1 并进行拷贝后，手动调用了 page_ref_dec(page)，这与 page_insert 内部的 page_remove 逻辑冲突，导致旧页的引用计数被重复递减，引发系统崩溃。
 - 问题2：COW 被触发并成功分配新页后，发现新页的权限没有正确恢复为可写
 
 **问题解决策略：**
+
 - 针对问题1：移除了手动调用的 page_ref_dec(page)，依赖 page_insert 在替换旧页表项时自动处理引用计数递减。
 - 针对问题2：在 page_insert 重建映射时，传入的权限参数使用 (perm & ~PTE_COW) | PTE_W，确保清除 COW 标记并恢复写权限。
 
@@ -622,17 +633,18 @@ do_pgfault 时：识别到写缺页（CAUSE_FAULT_STORE）且带有 PTE_COW 标�
 **最终结果：**
 
 经过 [2] 次迭代，该模块最终：
+
 - ✅ 编译通过
 - ✅ 所有相关测试通过
 - ✅ 功能符合预期
 
 **关键改进点总结（如有）：**
+
 1. [改进点1：在 copy_range 中明确了必须继承 PTE_COW 位，防止子进程丢失 COW 状态。]
 2. [改进点2：在 do_pgfault 中明确了必须使用 CAUSE_FAULT_STORE 来准确识别写缺页异常]
 3. [改进点3：修正了 page_insert 与手动 page_ref_dec 之间的引用计数冲突问题，保证内存不会被提前释放]
 
 ---
-
 
 ---
 
@@ -643,9 +655,39 @@ do_pgfault 时：识别到写缺页（CAUSE_FAULT_STORE）且带有 PTE_COW 标�
 - 测试通过的结果（make grade），只有一个
 -->
 
+### 测试部分
+
+补全前几次实验的代码，在 code 目录下分别运行 make qemu、make grade，结果如下：
+
 **测试截图：**
 
-![测试结果截图](./images/test_result.png)
+![测试结果截图](./images/make_qemu.png)
+![测试结果截图](./images/make_grade.png)
+
+### 调试部分
+
+准备好调试环境，加载文件符号
+
+![调试结果截图](./images/u_gdb_add_symbol.png)
+
+其中，中间的终端是调试 QEMU 的 gdb，右边是调试 ucore 的 gdb。在右边的 gdb 为 syscall.c 中的 syscall 函数打断点，运行过去并查看指令。
+
+![调试结果截图](./images/u_gdb_b_syscall.png)
+
+可以发现，a0-a5 均传入了参数，执行系统调用的 ecall 指令位于0x800104，单步调试过去。在中间的 gdb，给 riscv_cpu_do_interrupt 打断点。
+执行 ecall，可以发现触发了断点，即进入了从 U 态到 S 态的中断处理，中断向量号正是传入 a0 的 8。继续执行，ucore 运行到内核高地址。
+
+![调试结果截图](./images/qemu_gdb_b_interrupt.png)
+
+在 ucore 中我们可以看到，sepc 为中断前执行 ecall 的地址，scause 里的值表明了中断来自 U 态。
+
+在 trap/trapentry.S 的 \_\_trapret 处打断点，运行过去查看指令。
+
+![调试结果截图](./images/u_gdb_b_forkret.png)
+
+可以发现，返回 U 态前恢复了中断帧。最终，程序通过 sret 返回到0x800108，即 ecall 后一条指令。
+
+![调试结果截图](./images/u_gdb_sret.png)
 
 ---
 

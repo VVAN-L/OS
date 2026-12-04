@@ -73,7 +73,7 @@ struct bigblock
 };
 typedef struct bigblock bigblock_t;
 
-static slob_t arena = {.next = &arena, .units = 1};
+static slob_t arena = {.next = &arena, .units = 0};
 static slob_t *slobfree = &arena;
 static bigblock_t *bigblocks;
 
@@ -172,7 +172,7 @@ static void slob_free(void *block, int size)
 		if (cur >= cur->next && (b > cur || b < cur->next))
 			break;
 
-	if (b + b->units == cur->next)
+	if (PPN(b) == PPN(cur->next) && b + b->units == cur->next)
 	{
 		b->units += cur->next->units;
 		b->next = cur->next->next;
@@ -180,15 +180,25 @@ static void slob_free(void *block, int size)
 	else
 		b->next = cur->next;
 
-	if (cur + cur->units == b)
+	if (PPN(cur) == PPN(b) && cur + cur->units == b)
 	{
 		cur->units += b->units;
 		cur->next = b->next;
+		b = cur;
 	}
 	else
 		cur->next = b;
 
 	slobfree = cur;
+
+	/* size == PAGE_SIZE 表示分配器刚取得该页，留给本次分配使用。 */
+	if (size != PAGE_SIZE && b->units == PAGE_SIZE / SLOB_UNIT) {
+		while (cur->next != b)
+			cur = cur->next;
+		cur->next = b->next;
+		slobfree = cur;
+		__slob_free_pages((unsigned long)b, 0);
+	}
 
 	spin_unlock_irqrestore(&slob_lock, flags);
 }

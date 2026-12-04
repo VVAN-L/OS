@@ -53,7 +53,7 @@ else
 fi
 
 ## default variables
-default_timeout=90
+default_timeout=${GRADE_TIMEOUT:-5}
 default_pts=5
 
 pts=5
@@ -134,8 +134,7 @@ run_qemu() {
 
     t0=$(get_time)
     (
-        ulimit -t $timeout
-        exec $qemu -nographic $qemuopts -serial file:$qemu_out -monitor null -no-reboot $qemuextra
+        exec timeout -k 1s "${timeout}s" $qemu -nographic $qemuopts -serial file:$qemu_out -monitor null -no-reboot $qemuextra
     ) > $out 2> $err &
     pid=$!
 
@@ -153,9 +152,10 @@ run_qemu() {
             echo "continue"
         ) > $gdb_in
 
-        $gdb -batch -nx -x $gdb_in > /dev/null 2>&1
+        timeout -k 1s "${timeout}s" $gdb -batch -nx -x $gdb_in > /dev/null 2>&1
 
         kill $pid > /dev/null 2>&1
+        wait "$pid" 2>/dev/null || :
     fi
 }
 
