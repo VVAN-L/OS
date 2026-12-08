@@ -83,6 +83,36 @@ void forkrets(struct trapframe *tf);
 void switch_to(struct context *from, struct context *to);
 
 //lab6 function1-1 YOUR CODE update alloc_proc 
+static struct proc_struct *
+alloc_proc(void)
+{
+    struct proc_struct *proc = kmalloc(sizeof(struct proc_struct));
+    if (proc != NULL)
+    {
+        proc->state = PROC_UNINIT;                       // 未初始化，等待 proc_init/do_fork 设置
+        proc->pid = -1;                                  // pid 由 get_pid 在接入进程树时分配
+        proc->runs = 0;                                  // 调度次数
+        proc->kstack = 0;                                // 内核栈由 setup_kstack 分配
+        proc->need_resched = 0;                          // 默认不需要重新调度
+        proc->parent = NULL;                             // 父进程在 do_fork 中建立
+        proc->mm = NULL;                                 // 内核线程没有用户地址空间
+        memset(&(proc->context), 0, sizeof(struct context)); // 上下文在 copy_thread 中构造
+        proc->tf = NULL;                                 // trapframe 在 copy_thread 中放在内核栈顶
+        proc->pgdir = boot_pgdir_pa;                     // 默认沿用内核页表
+        proc->flags = 0;
+        memset(proc->name, 0, PROC_NAME_LEN + 1);
+        proc->wait_state = 0;                            // 没有在等待任何事件
+        proc->cptr = proc->optr = proc->yptr = NULL;     // 进程树关系
+        proc->rq = NULL;
+        list_init(&proc->run_link);
+        proc->time_slice = 0;
+        skew_heap_init(&proc->lab6_run_pool);
+        proc->lab6_stride = 0;
+        proc->lab6_priority = 1;
+        // list_link / hash_link 在 set_links、hash_proc 中被插入并初始化
+    }
+    return proc;
+}
 
 // set_proc_name - set the name of proc
 char *
