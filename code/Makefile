@@ -1,4 +1,8 @@
 PROJ	:= lab6
+
+.PHONY: sched-bench
+sched-bench:
+	$(MAKE) -f experiments/sched/bench.mk run
 EMPTY	:=
 SPACE	:= $(EMPTY) $(EMPTY)
 SLASH	:= /
