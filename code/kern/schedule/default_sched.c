@@ -85,6 +85,7 @@ RR_proc_tick(struct run_queue *rq, struct proc_struct *proc)
     }
 }
 
+/*
 struct sched_class default_sched_class = {
     .name = "RR_scheduler",
     .init = RR_init,
@@ -93,3 +94,4 @@ struct sched_class default_sched_class = {
     .pick_next = RR_pick_next,
     .proc_tick = RR_proc_tick,
 };
+*/
