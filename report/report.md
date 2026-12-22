@@ -174,6 +174,143 @@ Lab 6 的 RR 和 Stride 调度都依赖时钟中断驱动时间片消耗；如�
 
 ---
 
+### 功能模块：Stride 调度算法与进程优先级支持
+
+**负责人：** 2412143-林家熠
+
+#### 模块功能描述
+
+**需要实现/修改的函数：**
+
+```c
+// kern/process/proc.c
+static struct proc_struct *alloc_proc(void);
+void lab6_set_priority(uint32_t priority);
+
+// kern/syscall/syscall.c
+static int sys_lab6_set_priority(uint64_t arg[]);
+// 在 syscalls[] 中注册 [SYS_lab6_set_priority]
+
+// kern/schedule/default_sched_stride.c
+static int proc_stride_comp_f(void *a, void *b);
+static void stride_init(struct run_queue *rq);
+static void stride_enqueue(struct run_queue *rq, struct proc_struct *proc);
+static void stride_dequeue(struct run_queue *rq, struct proc_struct *proc);
+static struct proc_struct *stride_pick_next(struct run_queue *rq);
+static void stride_proc_tick(struct run_queue *rq, struct proc_struct *proc);
+struct sched_class default_sched_class;
+
+// kern/schedule/default_sched.c
+// 注释掉 RR 版本的 default_sched_class 定义，避免重复定义
+```
+
+**功能说明：**
+
+本模块实现 ucore 可插拔调度器框架下的 Stride 调度算法，并打通“用户态设置优先级 → 内核记录优先级 → 调度器按优先级分配 CPU 时间”的完整链路。主要场景包括：进程创建时在 alloc_proc 中初始化 lab6_stride、lab6_priority、lab6_run_pool 等调度字段；用户程序通过 sys_lab6_set_priority 调用 lab6_set_priority 写入 current->lab6_priority；进程就绪时由 stride_enqueue 插入斜堆；schedule() 调用 stride_pick_next 选择 stride 最小的进程，并立即以 BIG_STRIDE / priority 增加其 stride；时钟中断通过 stride_proc_tick 递减时间片并在耗尽时触发重新调度。最终使 priority.c 中各子进程获得的 CPU 时间与优先级大致成正比。
+
+#### 最终提示词
+
+以下是经过迭代优化后，最终成功实现该功能的提示词：
+
+````markdown
+[PROMPT]
+修改文件 kern/schedule/default_sched_stride.c、kern/schedule/default_sched.c、kern/process/proc.c、kern/syscall/syscall.c，实现 Stride 调度算法及进程优先级支持。完成基于斜堆的 stride 最小进程选择、优先级驱动的 pass 计算、时间片管理，并打通用户态设置优先级到调度器生效的完整链路，使 priority.c 中各子进程获得的 CPU 时间与优先级成正比。
+
+[RELY]
+1. 结构体：struct proc_struct, struct run_queue, struct sched_class, struct skew_heap_entry。
+2. 全局变量：current, sched_class。
+3. 已有字段：proc->lab6_stride, proc->lab6_priority, proc->lab6_run_pool, proc->rq, proc->time_slice, proc->need_resched；rq->lab6_run_pool, rq->proc_num, rq->max_time_slice。
+4. 已有函数：skew_heap_insert, skew_heap_remove, skew_heap_init, le2proc, list_init。
+5. 宏与常量：MAX_TIME_SLICE, BIG_STRIDE。
+6. 框架约定：sched_init() 把 sched_class 绑定到 default_sched_class。
+
+[GUARANTEE]
+必须实现或修改的接口：
+static int proc_stride_comp_f(void *a, void *b);
+static void stride_init(struct run_queue *rq);
+static void stride_enqueue(struct run_queue *rq, struct proc_struct *proc);
+static void stride_dequeue(struct run_queue *rq, struct proc_struct *proc);
+static struct proc_struct *stride_pick_next(struct run_queue *rq);
+static void stride_proc_tick(struct run_queue *rq, struct proc_struct *proc);
+struct sched_class default_sched_class;
+void lab6_set_priority(uint32_t priority);
+static int sys_lab6_set_priority(uint64_t arg[]);
+严禁修改上述函数的签名及 struct sched_class 的五个函数指针字段。
+
+[SPECIFICATION]
+1. default_sched_stride.c：
+   - proc_stride_comp_f 使用 int64_t 做减法比较两个进程的 lab6_stride，返回 -1/0/1，构成最小堆语义。
+   - stride_init 初始化 run_list、proc_num=0、max_time_slice=MAX_TIME_SLICE、lab6_run_pool=NULL。
+   - stride_enqueue 断言 proc->rq==NULL；time_slice 无效（<=0 或 >max_time_slice）时重填为 max_time_slice；若 lab6_priority==0 则修正为 1；用 skew_heap_insert 插入斜堆，维护 proc->rq 与 proc_num。
+   - stride_dequeue 断言 proc->rq==rq 且 proc_num>0；用 skew_heap_remove 移除，置 proc->rq=NULL，proc_num--。
+   - stride_pick_next 取斜堆根对应进程（最小 stride），并立即执行 proc->lab6_stride += BIG_STRIDE / priority；堆为空返回 NULL；本函数不移除进程。
+   - stride_proc_tick 递减 time_slice，耗尽（<=0）时置 need_resched=1。
+   - 导出 struct sched_class default_sched_class，.name="stride_scheduler"，五个函数指针分别指向上述实现。
+2. default_sched.c：
+   - 注释掉 RR 版本的 default_sched_class 定义，避免与 Stride 版本重复定义。
+3. proc.c：
+   - alloc_proc 中初始化 lab6_stride=0、lab6_priority=1，并调用 skew_heap_init(&proc->lab6_run_pool)。
+   - lab6_set_priority 写入 current->lab6_priority，priority==0 时修正为 1。
+4. syscall.c：
+   - 定义 sys_lab6_set_priority(uint64_t arg[])，取 arg[0] 调用 lab6_set_priority，返回 0。
+   - 在 syscalls[] 中以 [SYS_lab6_set_priority] = sys_lab6_set_priority 注册。
+5. 公平性约束：
+   - 优先级越高 → pass = BIG_STRIDE / priority 越小 → stride 增长越慢 → 越容易被再次选中，长期 CPU 时间与优先级成正比。
+   - BIG_STRIDE 取足够大的无符号常量（如 (uint32_t)1 << 30），避免 stride 溢出导致比较失效。
+   - 严禁在 pick_next 中 dequeue 进程，由调用方显式处理。
+6. 禁止修改 sched.c 框架、init.c 初始化流程，以及 struct proc_struct / struct run_queue / struct sched_class 的字段定义。
+````
+
+#### 实现迭代过程
+
+本模块的实现经历了 2 次迭代，过程如下：
+
+---
+
+##### 第一次迭代
+
+如果设计的prompt生成代码后出现问题：
+
+**遇到的问题：**
+- 问题1：生成的 Stride 调度类命名为 stride_sched_class，而 sched_init() 绑定的是 default_sched_class，导致链接失败或回退到 RR
+- 问题2：stride_pick_next 中直接使用 BIG_STRIDE / proc->lab6_priority，当 lab6_priority == 0 时发生除零
+- 问题3：default_sched.c 中 RR 版本的 default_sched_class 未注释，产生重复定义链接错误
+
+**问题解决策略：**
+- 针对问题1：在提示词中明确要求导出符号必须为 default_sched_class，.name = "stride_scheduler"
+- 针对问题2：在 stride_enqueue 中增加 lab6_priority == 0 时修正为 1，并在 stride_pick_next 中做空值保护
+- 针对问题3：在任务中明确要求注释 default_sched.c 中 RR 版本的 default_sched_class 定义
+
+##### 第二次迭代（如有）
+
+**遇到的问题：**
+- 问题1：proc_stride_comp_f 使用 uint32_t 直接相减比较，stride 接近溢出时比较结果错误，导致调度不公平
+- 问题2：alloc_proc 中 lab6_priority 默认为 0，且缺少 skew_heap_init(&proc->lab6_run_pool)，斜堆节点初始状态不干净
+- 问题3：syscall.c 未注册 SYS_lab6_set_priority，priority.c 的优先级设置未生效
+
+
+**问题解决策略：**
+- 针对问题1：明确比较函数使用 int64_t 做减法，避免溢出比较错误
+- 针对问题2：要求 alloc_proc 初始化 lab6_stride = 0、lab6_priority = 1，并调用 skew_heap_init
+- 针对问题3：明确在 syscall.c 中定义并注册 sys_lab6_set_priority
+---
+
+**最终结果：**
+
+经过 2 次迭代，该模块最终：
+- ✅ 编译通过
+- ✅ 所有相关测试通过
+- ✅ 功能符合预期
+
+**关键改进点总结（如有）：**
+1. [改进点1：明确导出符号为 default_sched_class，避免与 RR 版本冲突和链接失败]
+2. [改进点2：补充 int64_t 比较、BIG_STRIDE 取值及“选中即更新 stride”的时序约束，避免溢出比较错误和调度不公]
+3. [改进点3：增加 lab6_priority == 0 的除零保护，并在 alloc_proc 中默认初始化 lab6_priority = 1 与 skew_heap_init]
+4. [改进点4：显式加入注释 RR 类定义、注册 sys_lab6_set_priority、确认 Makefile 包含 default_sched_stride.c 三项跨文件工作，保证优先级链路完整打通]
+
+---
+
+
 ### Challenge：实现其他基本调度算法
 
 **负责人：** 2411858-王钟岳
