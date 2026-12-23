@@ -245,6 +245,8 @@ static inline void
 lsatp(unsigned long pgdir)
 {
   write_csr(satp, 0x8000000000000000 | (pgdir >> RISCV_PGSHIFT));
+  // 各地址空间共用 ASID 0，切换页表后清除旧地址翻译。
+  asm volatile("sfence.vma" ::: "memory");
 }
 
 #endif

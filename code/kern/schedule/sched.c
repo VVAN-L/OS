@@ -52,7 +52,7 @@ void sched_init(void)
 {
     list_init(&timer_list);
 
-    sched_class = &default_sched_class;
+    sched_class = &stride_sched_class;
 
     rq = &__rq;
     rq->max_time_slice = MAX_TIME_SLICE;
@@ -85,3 +85,21 @@ void wakeup_proc(struct proc_struct *proc)
 }
 
 //lab4 请补充你在lab4中的代码
+void schedule(void)
+{
+    bool intr_flag;
+    local_intr_save(intr_flag);
+    current->need_resched = 0;
+    if (current->state == PROC_RUNNABLE)
+        sched_class_enqueue(current);
+
+    struct proc_struct *next = sched_class_pick_next();
+    if (next != NULL)
+        sched_class_dequeue(next);
+    else
+        next = idleproc;
+    next->runs++;
+    if (next != current)
+        proc_run(next);
+    local_intr_restore(intr_flag);
+}

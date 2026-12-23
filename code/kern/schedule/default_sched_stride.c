@@ -18,7 +18,8 @@ proc_stride_comp_f(void *a, void *b)
 {
     struct proc_struct *p = le2proc(a, lab6_run_pool);
     struct proc_struct *q = le2proc(b, lab6_run_pool);
-    int64_t c = (int64_t)p->lab6_stride - (int64_t)q->lab6_stride;
+    // 步长差小于半个计数周期时，先无符号相减再按有符号差值比较，可跨越回绕点。
+    int32_t c = (int32_t)(p->lab6_stride - q->lab6_stride);
     if (c > 0) {
         return 1;
     } else if (c == 0) {
@@ -110,7 +111,7 @@ stride_proc_tick(struct run_queue *rq, struct proc_struct *proc)
     }
 }
 
-struct sched_class default_sched_class = {
+struct sched_class stride_sched_class = {
     .name = "stride_scheduler",
     .init = stride_init,
     .enqueue = stride_enqueue,

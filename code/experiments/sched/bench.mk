@@ -8,7 +8,8 @@ flags := -mcmodel=medany -O2 -g -ffreestanding -fno-builtin -nostdinc -nostdlib 
 
 .PHONY: run
 run: $(out)/bench.img
-	@timeout 20s $(QEMU) -machine virt -bios default -nographic -monitor none -device loader,file=$<,addr=0x80200000 >$(out)/serial.log || { cat $(out)/serial.log; exit 1; }
+	@echo "Running scheduler benchmark (timeout 20s)..."
+	@timeout -k 2s 20s $(QEMU) -machine virt -bios default -nographic -monitor none -device loader,file=$<,addr=0x80200000 </dev/null >$(out)/serial.log || { cat $(out)/serial.log; exit 1; }
 	@sed -n '/SCHED BENCH/,$$p' $(out)/serial.log
 	@grep -Fqx 'SCHED PASS' $(out)/serial.log || tr -d '\r' <$(out)/serial.log | grep -Fqx 'SCHED PASS'
 

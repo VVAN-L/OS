@@ -17,17 +17,6 @@
 #include <sbi.h>
 #include <proc.h>
 
-#define TICK_NUM 100
-
-static void print_ticks()
-{
-    cprintf("%d ticks\n", TICK_NUM);
-#ifdef DEBUG_GRADE
-    cprintf("End of Test.\n");
-    panic("EOT: kernel seems ok.");
-#endif
-}
-
 /* idt_init - initialize IDT to each of the entry points in kern/trap/vectors.S */
 void idt_init(void)
 {
@@ -95,7 +84,7 @@ void print_regs(struct pushregs *gpr)
 
 extern struct mm_struct *check_mm_struct;
 
-//lab6 function1-2 YOUR CODE update interrupt_handler
+//lab6 function1-2 2411858
 void interrupt_handler(struct trapframe *tf) {
 
     uintptr_t cause = (tf->cause << 1) >> 1;
@@ -121,9 +110,6 @@ void interrupt_handler(struct trapframe *tf) {
         ticks++;
         if (current != NULL) {
             sched_class_proc_tick(current);
-        }
-        if (ticks % TICK_NUM == 0) {
-            print_ticks();
         }
         break;
     case IRQ_H_TIMER:
@@ -155,7 +141,36 @@ void interrupt_handler(struct trapframe *tf) {
 void kernel_execve_ret(struct trapframe *tf, uintptr_t kstacktop);
 
 
-//lab5 请补充你在lab5中的代码
+void exception_handler(struct trapframe *tf)
+{
+    if (tf->cause == CAUSE_USER_ECALL) {
+        tf->epc += 4;
+        syscall();
+        return;
+    }
+    if (!trap_in_kernel(tf) && (tf->cause == CAUSE_STORE_PAGE_FAULT ||
+        tf->cause == CAUSE_LOAD_PAGE_FAULT || tf->cause == CAUSE_FETCH_PAGE_FAULT)) {
+        struct mm_struct *mm = current->mm;
+        struct vma_struct *vma = mm ? find_vma(mm, tf->tval) : NULL;
+        uint32_t access = tf->cause == CAUSE_STORE_PAGE_FAULT ? VM_WRITE :
+                          tf->cause == CAUSE_LOAD_PAGE_FAULT ? VM_READ : VM_EXEC;
+        if (vma && vma->vm_start <= tf->tval && (vma->vm_flags & access) &&
+            do_pgfault(mm, tf->cause, tf->tval) == 0)
+            return;
+        do_exit(-E_KILLED);
+        return;
+    }
+    if (tf->cause == CAUSE_BREAKPOINT || tf->cause == CAUSE_ILLEGAL_INSTRUCTION) {
+        cprintf("%s at 0x%lx\n", tf->cause == CAUSE_BREAKPOINT ? "Breakpoint" : "Illegal instruction", tf->epc);
+        if (!trap_in_kernel(tf)) {
+            do_exit(-E_KILLED);
+            return;
+        }
+        tf->epc += (*(uint16_t *)tf->epc & 3) == 3 ? 4 : 2;
+        return;
+    }
+    print_trapframe(tf);
+}
 
 
 static inline void trap_dispatch(struct trapframe *tf)

@@ -1,3 +1,4 @@
+#include <page_copy.h>
 #include <vmm.h>
 #include <sync.h>
 #include <string.h>
@@ -202,7 +203,65 @@ out:
     return ret;
 }
 
-//lab5  请补充你在lab5中的代码
+//lab5 function3 YOUR CODE
+
+//实现challenge部分的 dup_mmap 函数（用于复制 VMA 结构），do_pgfault 函数（处理缺页异常）
+// 1. 复制 VMA 链表
+int dup_mmap(struct mm_struct *to, struct mm_struct *from) {
+    assert(to != NULL && from != NULL);
+    list_entry_t *list = &(from->mmap_list), *le = list;
+    // 按地址从小到大的顺序遍历父进程的 vma，逐个复制区间并复制页映射
+    while ((le = list_next(le)) != list) {
+        struct vma_struct *vma, *nvma;
+        vma = le2vma(le, list_link);
+        nvma = vma_create(vma->vm_start, vma->vm_end, vma->vm_flags);
+        if (nvma == NULL) {
+            return -E_NO_MEM;
+        }
+        // insert_vma_struct 会按 vm_start 排序插入，保证新 mm 的区间有序且不重叠
+        insert_vma_struct(to, nvma);
+
+        // 按页粒度复制该 vma 覆盖的映射；share=0 表示普通 fork 的复制语义
+        bool share = 0;
+        if (copy_range(to->pgdir, from->pgdir, vma->vm_start, vma->vm_end, share) != 0) {
+            return -E_NO_MEM;
+        }
+    }
+    return 0;
+}
+
+// 2. 缺页异常处理
+int do_pgfault(struct mm_struct *mm, uint32_t error_code, uintptr_t addr) {
+    int ret = -E_INVAL;
+    struct vma_struct *vma = find_vma(mm, addr);
+    if (vma == NULL || vma->vm_start > addr) {
+        return ret;
+    }
+
+    // riscv 上叶子页表项必须带 R 或 X，否则会被当作"指向下一级页表的指针"
+    uint32_t perm = PTE_U;
+    if (vma->vm_flags & VM_READ)  perm |= PTE_R;
+    if (vma->vm_flags & VM_WRITE) perm |= PTE_W;
+    if (vma->vm_flags & VM_EXEC)  perm |= PTE_X;
+    ret = -E_NO_MEM;
+    pte_t *ptep = get_pte(mm->pgdir, addr, 1);
+    if (ptep == NULL) return ret;
+
+    if (*ptep == 0) {
+        // 如果页表项为空，正常分配物理页
+        if (pgdir_alloc_page(mm->pgdir, addr, perm) == NULL) {
+            return ret;
+        }
+    } else {
+        if (error_code == CAUSE_STORE_PAGE_FAULT && (vma->vm_flags & VM_WRITE)
+            && page_copy->write_fault != NULL) {
+            return page_copy->write_fault(mm->pgdir, addr, ptep);
+        }
+        return -E_FAULT;
+    }
+    return 0;
+}
+
 
 void exit_mmap(struct mm_struct *mm)
 {
