@@ -16,7 +16,7 @@
 | 2412934-王海沛 | 功能2及报告             |
 | 2412143-林家熠 | 功能3及报告             |
 
-实验报告如何分工？
+
 
 ---
 
@@ -173,6 +173,140 @@ Lab 6 的 RR 和 Stride 调度都依赖时钟中断驱动时间片消耗；如�
 6. **调度算法切换机制**：添加 Stride 等新算法时，需要补充相应的调度数据结构，实现调度类的五个接口，并将新算法绑定到调度框架。由于框架通过函数指针统一调用各个接口，因此无需修改核心调度流程即可实现算法切换。
 
 ---
+### 功能模块：Round Robin 时间片轮转调度
+
+**负责人：** 2412934-王海沛
+
+#### 模块功能描述
+
+**需要实现/修改的函数：**
+
+```c
+static void RR_init(struct run_queue *rq);
+static void RR_enqueue(struct run_queue *rq, struct proc_struct *proc);
+static void RR_dequeue(struct run_queue *rq, struct proc_struct *proc);
+static struct proc_struct *RR_pick_next(struct run_queue *rq);
+static void RR_proc_tick(struct run_queue *rq, struct proc_struct *proc);
+struct sched_class default_sched_class;
+```
+
+**功能说明：**
+
+在 `kern/schedule/default_sched.c` 中实现 Round Robin 调度器：
+
+- `RR_init`：初始化运行队列 `run_list`、`proc_num`、`max_time_slice` 与 `lab6_run_pool`。
+- `RR_enqueue`：校验进程未在队列中，必要时把非法时间片重置为 `max_time_slice`，把进程插入就绪队列队尾，并维护 `proc->rq`、`rq->proc_num`。
+- `RR_dequeue`：校验进程确实属于该队列，用 `list_del_init` 摘除节点，清空 `proc->rq` 并递减 `proc_num`。
+- `RR_pick_next`：队列为空返回 `NULL`；否则返回队首（最早入队）进程，只选择不出队。
+- `RR_proc_tick`：每收到一个时钟节拍递减当前进程的 `time_slice`，耗尽时置 `need_resched = 1`，由框架在中断返回用户态前触发 `schedule()`。
+- `default_sched_class`：`.name = "RR_scheduler"`，并把上述 5 个函数绑定到对应函数指针。
+
+#### 最终提示词
+
+以下是经过迭代优化后，最终成功实现该功能的提示词（同时保存在 `report/prompt_rr.md`）：
+
+````markdown
+[PROMPT]
+修改文件 kern/schedule/default_sched.c，在 `//lab6 function2 YOUR CODE` 标记位置实现完整的 Round Robin（时间片轮转）调度模块。完成运行队列初始化、就绪进程入队、出队、下一进程选择、时钟节拍时间片更新与重新调度标记，并定义 `struct sched_class default_sched_class`，把五项操作接入 ucore 通用调度框架。
+
+[RELY]
+1. 结构体：struct sched_class、struct run_queue、struct proc_struct、list_entry_t。
+2. 全局约定：MAX_TIME_SLICE = 5；sched_init() 将 sched_class 绑定到 default_sched_class 并调用其 init(rq)；current 指向当前运行进程；框架在调用 proc_tick 前已过滤 idleproc。
+3. 已有字段：
+   - rq->run_list、rq->proc_num、rq->max_time_slice、rq->lab6_run_pool；
+   - proc->rq、proc->run_link、proc->time_slice、proc->need_resched。
+4. 已有函数与宏：list_init、list_add_before、list_del_init、list_next、list_empty、le2proc、assert。
+5. 框架调用关系：sched_class_enqueue、sched_class_pick_next、sched_class_dequeue、sched_class_proc_tick；schedule() 按 enqueue → pick_next → dequeue 的顺序调用本模块接口，选中队首进程后由调用方 dequeue。
+
+[GUARANTEE]
+必须实现或修改的接口：
+
+static void RR_init(struct run_queue *rq);
+static void RR_enqueue(struct run_queue *rq, struct proc_struct *proc);
+static void RR_dequeue(struct run_queue *rq, struct proc_struct *proc);
+static struct proc_struct *RR_pick_next(struct run_queue *rq);
+static void RR_proc_tick(struct run_queue *rq, struct proc_struct *proc);
+struct sched_class default_sched_class;
+
+严禁修改上述函数签名及 struct sched_class 的字段定义；不得修改 sched.c、测试代码或其他模块；不得新增结构体字段或使用动态内存分配。
+
+[SPECIFICATION]
+1. RR_init：
+   - 调用 list_init(&(rq->run_list)) 初始化空的循环双向链表；
+   - 设置 rq->proc_num = 0、rq->max_time_slice = MAX_TIME_SLICE、rq->lab6_run_pool = NULL。
+2. RR_enqueue：
+   - 断言 proc->rq == NULL 且 list_empty(&(proc->run_link))，防止同一进程重复入队；
+   - 若 proc->time_slice <= 0 或 proc->time_slice > rq->max_time_slice，将其重置为 rq->max_time_slice；
+   - 使用 list_add_before(&(rq->run_list), &(proc->run_link)) 插入队尾（循环链表中表头之前即队尾）；
+   - 置 proc->rq = rq，并执行 rq->proc_num++。
+3. RR_dequeue：
+   - 断言 proc->rq == rq、rq->proc_num > 0 且 !list_empty(&(proc->run_link))；
+   - 调用 list_del_init(&(proc->run_link)) 摘除节点，并把该节点重置为空闲节点；
+   - 置 proc->rq = NULL，并执行 rq->proc_num--。
+4. RR_pick_next：
+   - 队列为空（list_empty(&(rq->run_list))）时返回 NULL，不得访问空链表的 next；
+   - 否则取 list_next(&(rq->run_list)) 指向的队首进程，用 le2proc(le, run_link) 还原 struct proc_struct * 后返回；
+   - 本函数只选择进程，不出队、不修改 proc_num，由调用方在适当时机调用 dequeue。
+5. RR_proc_tick：
+   - 仅当 proc->time_slice > 0 时将其减 1，避免时间片变为负数；
+   - 当 proc->time_slice <= 0 时置 proc->need_resched = 1，通知框架在中断返回用户态前调用 schedule()。
+6. default_sched_class：
+   - .name 必须为 "RR_scheduler"；
+   - .init = RR_init、.enqueue = RR_enqueue、.dequeue = RR_dequeue、.pick_next = RR_pick_next、.proc_tick = RR_proc_tick。
+7. 约束：
+   - 使用 C99 编写，只修改 kern/schedule/default_sched.c，保留原有头文件包含；
+   - run_link、proc->rq、rq->proc_num 必须始终同步维护；
+   - 不得让 idleproc 进入普通就绪队列，idleproc 的 tick 由框架单独处理；
+   - 输出完整的 default_sched_class 定义，并保证可在 ucore Lab6 工程中直接编译并通过 make grade。
+````
+
+#### 实现迭代过程
+
+本模块的实现经历了 2 次迭代，过程如下：
+
+##### 第一次迭代
+
+**问题：**
+
+- 问题1：初版 prompt 只要求“用链表实现 RR”，AI 生成的 `RR_init` 未设置 `rq->max_time_slice`，而单元测试在 `memset(&test_rq, 0, ...)` 后直接调用 `init` 并断言 `max_time_slice == MAX_TIME_SLICE`，导致测试失败。
+- 问题2：`RR_enqueue` 没有检查时间片合法性，进程的 `time_slice` 为 0 或大于 `max_time_slice` 时会原样带入队列，造成进程永远不被抢占或时间片异常偏长。
+- 问题3：`RR_enqueue` 依赖链表插入方向，但提示词未说明 `list_add_before(&rq->run_list, ...)` 在循环链表中表示“插入队尾”、`list_next(&rq->run_list)` 表示“取队首”，AI 误把新进程插到队首，RR 退化为栈式后进先出。
+- 问题4：`RR_dequeue` 使用 `list_del` 而不是 `list_del_init`，摘除后 `run_link` 仍保留旧指针，进程再次入队时链表指针错乱，且 `list_empty(&proc->run_link)` 断言失效。
+
+**问题解决策略：**
+
+- 在 `[SPECIFICATION]` 中逐条写明 `RR_init` 必须把 `proc_num`、`max_time_slice`、`lab6_run_pool` 全部重置；
+- 明确 `RR_enqueue` 的时间片校验规则（`<= 0` 或 `> rq->max_time_slice` 时重置为 `rq->max_time_slice`）；
+- 明确链表语义：`list_add_before(&(rq->run_list), &(proc->run_link))` 插入队尾、`list_next(&(rq->run_list))` 取队首，并说明 `le2proc` 由 `run_link` 还原进程；
+- 明确 `RR_dequeue` 使用 `list_del_init`，并同步置 `proc->rq = NULL`、`proc_num--`。
+
+##### 第二次迭代
+
+**问题：**
+
+- 问题1：`RR_pick_next` 未判断空队列，直接对 `list_next(&(rq->run_list))` 的结果调用 `le2proc`，空队列时得到指向链表头自身的伪进程，`schedule()` 发生异常。
+- 问题2：`RR_proc_tick` 直接把 `proc->time_slice--`，时间片为 0 时继续递减为负数；也缺少“耗尽时置 `need_resched`”的要求，导致进程不会被时钟中断抢占。
+- 问题3：`RR_pick_next` 中额外调用了 `RR_dequeue`，而 `schedule()` 选到进程后还会再次 `sched_class_dequeue(next)`，同一进程被重复出队，`proc_num` 被重复递减并触发断言失败。
+- 问题4：`default_sched_class` 的 `.name` 与测试期望不一致（测试要求 `"RR_scheduler"`），且绑定函数时写错函数指针字段。
+
+**问题解决策略：**
+
+- 在 `[SPECIFICATION]` 中明确：`RR_pick_next` 先判断 `list_empty`，为空必须返回 `NULL`，并且本函数只选择不出队，由调用方 `dequeue`；
+- 在 `RR_proc_tick` 中加入 `if (proc->time_slice > 0)` 保护，并明确时间片 `<= 0` 时置 `proc->need_resched = 1`；同时说明 `idleproc` 的 tick 由框架的 `sched_class_proc_tick()` 单独处理，模块无需特殊分支；
+- 明确 `struct sched_class default_sched_class` 的 `.name = "RR_scheduler"` 及五个函数指针字段绑定；
+- 在 `[GUARANTEE]` 中列出全部 6 个导出符号，禁止修改接口签名和 `sched.c`、测试代码。
+
+**最终结果：**
+
+经过 2 次迭代，该模块最终：
+
+- ✅ 编译通过
+- ✅ 所有相关测试通过
+- ✅ 功能符合预期
+
+
+---
+
 
 ### 功能模块：Stride 调度算法与进程优先级支持
 
