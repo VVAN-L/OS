@@ -90,3 +90,58 @@ static int sys_lab6_set_priority(uint64_t arg[]);
    - 严禁在 pick_next 中 dequeue 进程，由调用方显式处理。
 6. 禁止修改 sched.c 框架、init.c 初始化流程，以及 struct proc_struct / struct run_queue / struct sched_class 的字段定义。
 ```
+## 2412934-王海沛
+````markdown
+[PROMPT]
+修改文件 kern/schedule/default_sched.c，在 `//lab6 function2 YOUR CODE` 标记位置实现完整的 Round Robin（时间片轮转）调度模块。完成运行队列初始化、就绪进程入队、出队、下一进程选择、时钟节拍时间片更新与重新调度标记，并定义 `struct sched_class default_sched_class`，把五项操作接入 ucore 通用调度框架。
+
+[RELY]
+1. 结构体：struct sched_class、struct run_queue、struct proc_struct、list_entry_t。
+2. 全局约定：MAX_TIME_SLICE = 5；sched_init() 将 sched_class 绑定到 default_sched_class 并调用其 init(rq)；current 指向当前运行进程；框架在调用 proc_tick 前已过滤 idleproc。
+3. 已有字段：
+   - rq->run_list、rq->proc_num、rq->max_time_slice、rq->lab6_run_pool；
+   - proc->rq、proc->run_link、proc->time_slice、proc->need_resched。
+4. 已有函数与宏：list_init、list_add_before、list_del_init、list_next、list_empty、le2proc、assert。
+5. 框架调用关系：sched_class_enqueue、sched_class_pick_next、sched_class_dequeue、sched_class_proc_tick；schedule() 按 enqueue → pick_next → dequeue 的顺序调用本模块接口，选中队首进程后由调用方 dequeue。
+
+[GUARANTEE]
+必须实现或修改的接口：
+
+static void RR_init(struct run_queue *rq);
+static void RR_enqueue(struct run_queue *rq, struct proc_struct *proc);
+static void RR_dequeue(struct run_queue *rq, struct proc_struct *proc);
+static struct proc_struct *RR_pick_next(struct run_queue *rq);
+static void RR_proc_tick(struct run_queue *rq, struct proc_struct *proc);
+struct sched_class default_sched_class;
+
+严禁修改上述函数签名及 struct sched_class 的字段定义；不得修改 sched.c、测试代码或其他模块；不得新增结构体字段或使用动态内存分配。
+
+[SPECIFICATION]
+1. RR_init：
+   - 调用 list_init(&(rq->run_list)) 初始化空的循环双向链表；
+   - 设置 rq->proc_num = 0、rq->max_time_slice = MAX_TIME_SLICE、rq->lab6_run_pool = NULL。
+2. RR_enqueue：
+   - 断言 proc->rq == NULL 且 list_empty(&(proc->run_link))，防止同一进程重复入队；
+   - 若 proc->time_slice <= 0 或 proc->time_slice > rq->max_time_slice，将其重置为 rq->max_time_slice；
+   - 使用 list_add_before(&(rq->run_list), &(proc->run_link)) 插入队尾（循环链表中表头之前即队尾）；
+   - 置 proc->rq = rq，并执行 rq->proc_num++。
+3. RR_dequeue：
+   - 断言 proc->rq == rq、rq->proc_num > 0 且 !list_empty(&(proc->run_link))；
+   - 调用 list_del_init(&(proc->run_link)) 摘除节点，并把该节点重置为空闲节点；
+   - 置 proc->rq = NULL，并执行 rq->proc_num--。
+4. RR_pick_next：
+   - 队列为空（list_empty(&(rq->run_list))）时返回 NULL，不得访问空链表的 next；
+   - 否则取 list_next(&(rq->run_list)) 指向的队首进程，用 le2proc(le, run_link) 还原 struct proc_struct * 后返回；
+   - 本函数只选择进程，不出队、不修改 proc_num，由调用方在适当时机调用 dequeue。
+5. RR_proc_tick：
+   - 仅当 proc->time_slice > 0 时将其减 1，避免时间片变为负数；
+   - 当 proc->time_slice <= 0 时置 proc->need_resched = 1，通知框架在中断返回用户态前调用 schedule()。
+6. default_sched_class：
+   - .name 必须为 "RR_scheduler"；
+   - .init = RR_init、.enqueue = RR_enqueue、.dequeue = RR_dequeue、.pick_next = RR_pick_next、.proc_tick = RR_proc_tick。
+7. 约束：
+   - 使用 C99 编写，只修改 kern/schedule/default_sched.c，保留原有头文件包含；
+   - run_link、proc->rq、rq->proc_num 必须始终同步维护；
+   - 不得让 idleproc 进入普通就绪队列，idleproc 的 tick 由框架单独处理；
+   - 输出完整的 default_sched_class 定义，并保证可在 ucore Lab6 工程中直接编译并通过 make grade。
+````
