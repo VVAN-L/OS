@@ -493,11 +493,17 @@ static int sys_lab6_set_priority(uint64_t arg[]);
 
 ### 对操作系统的理解
 
-1. 列出你们认为本实验中重要的知识点，以及与对应的 OS 原理中的知识点，并简要说明二者的含义、关系和差异
-2. 列出你们认为 OS 原理中很重要、但在本实验中没有对应上的知识点
+1. **调度是中断、进程状态与上下文切换的协同**：RR 的时间片轮转不是单独一个函数完成的，而是 `IRQ_S_TIMER` → `sched_class_proc_tick(current)` → `RR_proc_tick` 递减 `time_slice` 并置 `need_resched` → `trap` 返回前调用 `schedule()` → `enqueue`/`pick_next`/`dequeue` → `proc_run()`/`switch_to()` 切换上下文这一整条链路共同完成的。任何一个环节缺失（例如定时器不调用 `proc_tick`、`schedule()` 不按调度类接口取进程）都会使 RR 失效。
+2. **机制与策略分离的价值**：`struct sched_class` 把 `init`、`enqueue`、`dequeue`、`pick_next`、`proc_tick` 封装为函数指针，`sched_init()` 只需绑定 `default_sched_class`；同一套 `schedule()` 既能跑链表实现的 RR，也能跑斜堆实现的 Stride，还能在同一份评分脚本下通过两类测试。这体现了操作系统内核“机制稳定、策略可插拔”的设计思想，类似现实操作系统中 CFS、RT、DL 等多调度类的组织方式。
+3. **数据结构的语义必须与不变量一致**：`list_add_before(&rq->run_list, ...)` 在带表头的循环链表中是入队尾，`list_next(&rq->run_list)` 是取队首，`list_del_init` 才能把节点恢复为空闲状态；`run_link`、`proc->rq`、`rq->proc_num` 三者必须同步变化，才能保证重复入队/非法出队被断言及时发现，而不是在后续调度中随机破坏链表。
+4. **本实验覆盖的 OS 原理知识点**：进程调度与调度队列、时间片与抢占、上下文切换、调度器框架的机制/策略分离、链表与堆等内核数据结构、时钟中断与 trap 返回路径。
+5. **本实验未深入覆盖但很重要的 OS 原理**：多处理器调度与负载均衡、调度公平性的度量（如加权公平队列、CFS 虚拟运行时间）、实时调度与截止期保证、优先级反转与老化机制、NUMA 感知调度、调度器与电源管理/能效的协同等。本实验的 RR/Stride 只是调度策略的入门，真实系统的调度器要在公平、响应、吞吐、能耗与多核扩展之间做复杂权衡。
 
 ### AI 协作开发的经验
 
-[写出你们在与 AI 协作过程中实际收获的经验或者感悟]
+1. **提示词要给出结构化的约束，而不仅是需求描述**：`[PROMPT]` 说明目标文件和任务，`[RELY]` 列出可用的结构体/字段/宏/函数，`[GUARANTEE]` 固定必须导出的符号与签名，`[SPECIFICATION]` 逐接口写清语义、边界和禁止事项。把“在循环链表中 `list_add_before` 是入队尾”这类容易产生歧义的点写清楚，AI 才能一次生成方向正确的代码。
+2. **用不变量和反例替代“请保证正确”**：例如“`proc->rq == NULL` 且 `list_empty(&run_link)` 才允许入队”“`RR_pick_next` 只选择不出队，dequeue 由 `schedule()` 统一调用”“空队列必须返回 NULL 否则 `list_next` 得到表头伪进程”等描述，比笼统要求“实现健壮的 RR”更有效，也方便对照 review 生成代码。
+3. **边界情况是迭代的重点**：AI 初版容易遗漏 `RR_init` 的 `max_time_slice`、时间片合法性检查、`list_del_init`、空队列保护和 `time_slice` 非负保护；将这些边界条件和测试断言作为 prompt 的一部分显式列出，可显著减少返工。
+
 
 ---
