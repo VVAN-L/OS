@@ -16,8 +16,6 @@
 | 2412934-王海沛 | 功能2及报告             |
 | 2412143-林家熠 | 功能3及报告             |
 
-
-
 ---
 
 ## 一、实验目的
@@ -173,6 +171,7 @@ Lab 6 的 RR 和 Stride 调度都依赖时钟中断驱动时间片消耗；如�
 6. **调度算法切换机制**：添加 Stride 等新算法时，需要补充相应的调度数据结构，实现调度类的五个接口，并将新算法绑定到调度框架。由于框架通过函数指针统一调用各个接口，因此无需修改核心调度流程即可实现算法切换。
 
 ---
+
 ### 功能模块：Round Robin 时间片轮转调度
 
 **负责人：** 2412934-王海沛
@@ -205,11 +204,12 @@ struct sched_class default_sched_class;
 
 以下是经过迭代优化后，最终成功实现该功能的提示词（同时保存在 `report/prompt_rr.md`）：
 
-````markdown
+```markdown
 [PROMPT]
 修改文件 kern/schedule/default_sched.c，在 `//lab6 function2 YOUR CODE` 标记位置实现完整的 Round Robin（时间片轮转）调度模块。完成运行队列初始化、就绪进程入队、出队、下一进程选择、时钟节拍时间片更新与重新调度标记，并定义 `struct sched_class default_sched_class`，把五项操作接入 ucore 通用调度框架。
 
 [RELY]
+
 1. 结构体：struct sched_class、struct run_queue、struct proc_struct、list_entry_t。
 2. 全局约定：MAX_TIME_SLICE = 5；sched_init() 将 sched_class 绑定到 default_sched_class 并调用其 init(rq)；current 指向当前运行进程；框架在调用 proc_tick 前已过滤 idleproc。
 3. 已有字段：
@@ -225,12 +225,13 @@ static void RR_init(struct run_queue *rq);
 static void RR_enqueue(struct run_queue *rq, struct proc_struct *proc);
 static void RR_dequeue(struct run_queue *rq, struct proc_struct *proc);
 static struct proc_struct *RR_pick_next(struct run_queue *rq);
-static void RR_proc_tick(struct run_queue *rq, struct proc_struct *proc);
+static void RR_proc_tick(struct run_queue *rq, struct proc_struct \*proc);
 struct sched_class default_sched_class;
 
 严禁修改上述函数签名及 struct sched_class 的字段定义；不得修改 sched.c、测试代码或其他模块；不得新增结构体字段或使用动态内存分配。
 
 [SPECIFICATION]
+
 1. RR_init：
    - 调用 list_init(&(rq->run_list)) 初始化空的循环双向链表；
    - 设置 rq->proc_num = 0、rq->max_time_slice = MAX_TIME_SLICE、rq->lab6_run_pool = NULL。
@@ -245,7 +246,7 @@ struct sched_class default_sched_class;
    - 置 proc->rq = NULL，并执行 rq->proc_num--。
 4. RR_pick_next：
    - 队列为空（list_empty(&(rq->run_list))）时返回 NULL，不得访问空链表的 next；
-   - 否则取 list_next(&(rq->run_list)) 指向的队首进程，用 le2proc(le, run_link) 还原 struct proc_struct * 后返回；
+   - 否则取 list_next(&(rq->run_list)) 指向的队首进程，用 le2proc(le, run_link) 还原 struct proc_struct \* 后返回；
    - 本函数只选择进程，不出队、不修改 proc_num，由调用方在适当时机调用 dequeue。
 5. RR_proc_tick：
    - 仅当 proc->time_slice > 0 时将其减 1，避免时间片变为负数；
@@ -258,7 +259,7 @@ struct sched_class default_sched_class;
    - run_link、proc->rq、rq->proc_num 必须始终同步维护；
    - 不得让 idleproc 进入普通就绪队列，idleproc 的 tick 由框架单独处理；
    - 输出完整的 default_sched_class 定义，并保证可在 ucore Lab6 工程中直接编译并通过 make grade。
-````
+```
 
 #### 实现迭代过程
 
@@ -304,9 +305,7 @@ struct sched_class default_sched_class;
 - ✅ 所有相关测试通过
 - ✅ 功能符合预期
 
-
 ---
-
 
 ### 功能模块：Stride 调度算法与进程优先级支持
 
@@ -346,11 +345,12 @@ struct sched_class default_sched_class;
 
 以下是经过迭代优化后，最终成功实现该功能的提示词：
 
-````markdown
+```markdown
 [PROMPT]
 修改文件 kern/schedule/default_sched_stride.c、kern/schedule/default_sched.c、kern/process/proc.c、kern/syscall/syscall.c，实现 Stride 调度算法及进程优先级支持。完成基于斜堆的 stride 最小进程选择、优先级驱动的 pass 计算、时间片管理，并打通用户态设置优先级到调度器生效的完整链路，使 priority.c 中各子进程获得的 CPU 时间与优先级成正比。
 
 [RELY]
+
 1. 结构体：struct proc_struct, struct run_queue, struct sched_class, struct skew_heap_entry。
 2. 全局变量：current, sched_class。
 3. 已有字段：proc->lab6_stride, proc->lab6_priority, proc->lab6_run_pool, proc->rq, proc->time_slice, proc->need_resched；rq->lab6_run_pool, rq->proc_num, rq->max_time_slice。
@@ -365,13 +365,14 @@ static void stride_init(struct run_queue *rq);
 static void stride_enqueue(struct run_queue *rq, struct proc_struct *proc);
 static void stride_dequeue(struct run_queue *rq, struct proc_struct *proc);
 static struct proc_struct *stride_pick_next(struct run_queue *rq);
-static void stride_proc_tick(struct run_queue *rq, struct proc_struct *proc);
+static void stride_proc_tick(struct run_queue *rq, struct proc_struct \*proc);
 struct sched_class default_sched_class;
 void lab6_set_priority(uint32_t priority);
 static int sys_lab6_set_priority(uint64_t arg[]);
 严禁修改上述函数的签名及 struct sched_class 的五个函数指针字段。
 
 [SPECIFICATION]
+
 1. default_sched_stride.c：
    - proc_stride_comp_f 使用 int64_t 做减法比较两个进程的 lab6_stride，返回 -1/0/1，构成最小堆语义。
    - stride_init 初始化 run_list、proc_num=0、max_time_slice=MAX_TIME_SLICE、lab6_run_pool=NULL。
@@ -393,7 +394,7 @@ static int sys_lab6_set_priority(uint64_t arg[]);
    - BIG_STRIDE 取足够大的无符号常量（如 (uint32_t)1 << 30），避免 stride 溢出导致比较失效。
    - 严禁在 pick_next 中 dequeue 进程，由调用方显式处理。
 6. 禁止修改 sched.c 框架、init.c 初始化流程，以及 struct proc_struct / struct run_queue / struct sched_class 的字段定义。
-````
+```
 
 #### 实现迭代过程
 
@@ -406,11 +407,13 @@ static int sys_lab6_set_priority(uint64_t arg[]);
 如果设计的prompt生成代码后出现问题：
 
 **遇到的问题：**
+
 - 问题1：生成的 Stride 调度类命名为 stride_sched_class，而 sched_init() 绑定的是 default_sched_class，导致链接失败或回退到 RR
 - 问题2：stride_pick_next 中直接使用 BIG_STRIDE / proc->lab6_priority，当 lab6_priority == 0 时发生除零
 - 问题3：default_sched.c 中 RR 版本的 default_sched_class 未注释，产生重复定义链接错误
 
 **问题解决策略：**
+
 - 针对问题1：在提示词中明确要求导出符号必须为 default_sched_class，.name = "stride_scheduler"
 - 针对问题2：在 stride_enqueue 中增加 lab6_priority == 0 时修正为 1，并在 stride_pick_next 中做空值保护
 - 针对问题3：在任务中明确要求注释 default_sched.c 中 RR 版本的 default_sched_class 定义
@@ -418,25 +421,29 @@ static int sys_lab6_set_priority(uint64_t arg[]);
 ##### 第二次迭代（如有）
 
 **遇到的问题：**
+
 - 问题1：proc_stride_comp_f 使用 uint32_t 直接相减比较，stride 接近溢出时比较结果错误，导致调度不公平
 - 问题2：alloc_proc 中 lab6_priority 默认为 0，且缺少 skew_heap_init(&proc->lab6_run_pool)，斜堆节点初始状态不干净
 - 问题3：syscall.c 未注册 SYS_lab6_set_priority，priority.c 的优先级设置未生效
 
-
 **问题解决策略：**
+
 - 针对问题1：明确比较函数使用 int64_t 做减法，避免溢出比较错误
 - 针对问题2：要求 alloc_proc 初始化 lab6_stride = 0、lab6_priority = 1，并调用 skew_heap_init
 - 针对问题3：明确在 syscall.c 中定义并注册 sys_lab6_set_priority
+
 ---
 
 **最终结果：**
 
 经过 2 次迭代，该模块最终：
+
 - ✅ 编译通过
 - ✅ 所有相关测试通过
 - ✅ 功能符合预期
 
 **关键改进点总结（如有）：**
+
 1. [改进点1：明确导出符号为 default_sched_class，避免与 RR 版本冲突和链接失败]
 2. [改进点2：补充 int64_t 比较、BIG_STRIDE 取值及“选中即更新 stride”的时序约束，避免溢出比较错误和调度不公]
 3. [改进点3：增加 lab6_priority == 0 的除零保护，并在 alloc_proc 中默认初始化 lab6_priority = 1 与 skew_heap_init]
@@ -444,33 +451,32 @@ static int sys_lab6_set_priority(uint64_t arg[]);
 
 ---
 
-
 ### Challenge：实现其他基本调度算法
 
 **负责人：** 2411858-王钟岳
 
 在 RR 和 Stride 基础上，额外实现了 FIFO、SJF、SRTF、非抢占优先级、抢占式优先级、HRRN 和 EDF 七种策略。[算法实现](../code/experiments/sched/policy.c)与[测试驱动](../code/experiments/sched/bench.c)独立于默认内核。在 `code` 目录运行 `make sched-bench`，QEMU 中的独立实验镜像按逻辑 tick 调用 uCore 调度接口；9 种策略分别运行以下 4 组负载，输出 `SCHED PASS`。
 
-| 负载 | 样例设计与观察目标 |
-|---|---|
-| mixed | 时刻 0、1、2 分别到达耗时 8、2、1 tick 的任务，观察后到短任务能否及时抢占。 |
-| batch | 耗时 9、2、5、1 tick 的任务同时到达，固定到达时间，比较执行顺序对等待时间的影响。 |
-| weighted | 三个任务同时到达，各需 18 tick，权重分别为 1、2、4；比较前 7 tick 的 CPU 份额。 |
-| sparse | 两个任务分别在时刻 2 和 8 到达，耗时 2 和 3 tick，用空闲间隔检验无竞争时的表现。 |
+| 负载     | 样例设计与观察目标                                                                |
+| -------- | --------------------------------------------------------------------------------- |
+| mixed    | 时刻 0、1、2 分别到达耗时 8、2、1 tick 的任务，观察后到短任务能否及时抢占。       |
+| batch    | 耗时 9、2、5、1 tick 的任务同时到达，固定到达时间，比较执行顺序对等待时间的影响。 |
+| weighted | 三个任务同时到达，各需 18 tick，权重分别为 1、2、4；比较前 7 tick 的 CPU 份额。   |
+| sparse   | 两个任务分别在时刻 2 和 8 到达，耗时 2 和 3 tick，用空闲间隔检验无竞争时的表现。  |
 
 下表是 **mixed** 的实测结果。等待是就绪但未执行的累计时间，周转是到达到完成的时间，响应是到达到首次执行的时间，单位均为 tick。切换统计相邻忙 tick 间运行任务的变化，模型未计入实际上下文切换耗时。
 
-| 策略 | 平均等待 | 平均周转 | 平均响应 | 切换次数 | 超期任务数 | 适用场景与限制 |
-|---|---:|---:|---:|---:|---:|---|
-| FIFO | 5.00 | 8.66 | 5.00 | 2 | 2 | 简单批处理；长任务先到时，短任务只能等待。 |
-| SJF | 4.66 | 8.33 | 4.66 | 2 | 2 | 可估计时长的批作业；优先选择短作业，但不打断已运行的长作业。 |
-| SRTF | 1.33 | 5.00 | 0.00 | 4 | 0 | 可估计剩余时间、强调短请求响应的系统；持续到达的短作业可能推迟长作业。 |
-| RR | 2.00 | 5.66 | 1.00 | 3 | 0 | 交互式分时；本实验时间片为 2，时间片越短通常切换越频繁。 |
-| 非抢占优先级 | 5.00 | 8.66 | 5.00 | 2 | 2 | 有等级且允许运行中任务先完成的批作业。 |
-| 抢占式优先级 | 1.33 | 5.00 | 0.33 | 3 | 0 | 紧急任务需要及时响应；高优先级任务持续到达时，低优先级任务可能饥饿。 |
-| HRRN | 4.66 | 8.33 | 4.66 | 2 | 2 | 已知或可估计时长的非抢占批处理；等待越久，响应比越高。 |
-| EDF | 1.33 | 5.00 | 0.33 | 3 | 0 | 有明确截止期的实时任务；本例均按时完成，过载时仍可能超期。 |
-| Stride | 2.00 | 5.66 | 0.33 | 5 | 1 | 按权重分配 CPU 份额；份额公平与满足截止期是不同目标。 |
+| 策略         | 平均等待 | 平均周转 | 平均响应 | 切换次数 | 超期任务数 | 适用场景与限制                                                         |
+| ------------ | -------: | -------: | -------: | -------: | ---------: | ---------------------------------------------------------------------- |
+| FIFO         |     5.00 |     8.66 |     5.00 |        2 |          2 | 简单批处理；长任务先到时，短任务只能等待。                             |
+| SJF          |     4.66 |     8.33 |     4.66 |        2 |          2 | 可估计时长的批作业；优先选择短作业，但不打断已运行的长作业。           |
+| SRTF         |     1.33 |     5.00 |     0.00 |        4 |          0 | 可估计剩余时间、强调短请求响应的系统；持续到达的短作业可能推迟长作业。 |
+| RR           |     2.00 |     5.66 |     1.00 |        3 |          0 | 交互式分时；本实验时间片为 2，时间片越短通常切换越频繁。               |
+| 非抢占优先级 |     5.00 |     8.66 |     5.00 |        2 |          2 | 有等级且允许运行中任务先完成的批作业。                                 |
+| 抢占式优先级 |     1.33 |     5.00 |     0.33 |        3 |          0 | 紧急任务需要及时响应；高优先级任务持续到达时，低优先级任务可能饥饿。   |
+| HRRN         |     4.66 |     8.33 |     4.66 |        2 |          2 | 已知或可估计时长的非抢占批处理；等待越久，响应比越高。                 |
+| EDF          |     1.33 |     5.00 |     0.33 |        3 |          0 | 有明确截止期的实时任务；本例均按时完成，过载时仍可能超期。             |
+| Stride       |     2.00 |     5.66 |     0.33 |        5 |          1 | 按权重分配 CPU 份额；份额公平与满足截止期是不同目标。                  |
 
 混合负载中，SRTF 比 FIFO 多切换 2 次，却让每个任务都在到达时首次运行。换成 batch，非抢占的 SJF 也能把平均等待从 FIFO 的 9.00 降至 3.00，两者都只切换 3 次。weighted 中，Stride 在前 7 tick 给三个任务分配了 **1、2、4** tick，RR 分配了 **3、2、2** tick，分别体现按权重和按时间片轮转的效果。sparse 中所有策略平均等待均为 0，CPU 利用率均为 5/11，说明这组负载的瓶颈是任务到达间隔。
 
@@ -478,14 +484,25 @@ static int sys_lab6_set_priority(uint64_t arg[]);
 
 ## 五、测试与验证
 
-<!-- 根据该实验的具体情况，提供完整的测试运行截图，应包含：
-- 编译及运行成功的输出（make qemu），可能有多个
-- 测试通过的结果（make grade），只有一个
--->
+### 代码补全与调整
 
-**测试截图：**
+我们从前几次实验中补回了物理页分配与页表管理、异常处理与上下文切换、进程创建与回收、系统调用等代码。Lab 5 的写时复制（COW）实现被拆分到 `cow.c`，本次实验默认使用深拷贝。
 
-![测试结果截图](./images/test_result.png)
+在此基础上，我们将时钟中断接入调度类的 `proc_tick` 接口，让 RR 和 Stride 分别管理时间片。调试中，我们在切换页表后刷新 TLB，解决父进程读到错误 PID 的问题。比较 Stride 累计值时先做无符号减法，再按有符号差值判断先后，避免计数回绕后低优先级进程长期独占 CPU。
+
+### 测试结果
+
+**`make qemu`** 运行 `priority` 用户程序。优先级越高的子进程完成的循环次数越多，父进程成功回收全部子进程，内存检查通过。最后的 `initproc exit.` 是初始进程退出时触发的预期提示。
+
+![QEMU 中的 Stride 调度与内存检查](./images/make_qemu.png)
+
+**`make grade`** 通过 RR 和 Stride 调度测试，得分为 **60/60**。
+
+![Lab 6 自动评分结果](./images/make_grade.png)
+
+**`make sched-bench`** 在独立镜像中运行 9 种调度算法和 4 组负载，共完成 36 组测试，最终输出 `SCHED PASS`。
+
+![调度算法对照测试结果](./images/make_sched_bench.png)
 
 ---
 
@@ -504,6 +521,5 @@ static int sys_lab6_set_priority(uint64_t arg[]);
 1. **提示词要给出结构化的约束，而不仅是需求描述**：`[PROMPT]` 说明目标文件和任务，`[RELY]` 列出可用的结构体/字段/宏/函数，`[GUARANTEE]` 固定必须导出的符号与签名，`[SPECIFICATION]` 逐接口写清语义、边界和禁止事项。把“在循环链表中 `list_add_before` 是入队尾”这类容易产生歧义的点写清楚，AI 才能一次生成方向正确的代码。
 2. **用不变量和反例替代“请保证正确”**：例如“`proc->rq == NULL` 且 `list_empty(&run_link)` 才允许入队”“`RR_pick_next` 只选择不出队，dequeue 由 `schedule()` 统一调用”“空队列必须返回 NULL 否则 `list_next` 得到表头伪进程”等描述，比笼统要求“实现健壮的 RR”更有效，也方便对照 review 生成代码。
 3. **边界情况是迭代的重点**：AI 初版容易遗漏 `RR_init` 的 `max_time_slice`、时间片合法性检查、`list_del_init`、空队列保护和 `time_slice` 非负保护；将这些边界条件和测试断言作为 prompt 的一部分显式列出，可显著减少返工。
-
 
 ---
